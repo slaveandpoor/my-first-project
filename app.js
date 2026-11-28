@@ -79,6 +79,32 @@ function initApp() {
   const noteCancelBtn = document.getElementById('note-cancel-btn');
   const noteConfirmBtn = document.getElementById('note-confirm-btn');
 
+  // ===== 一鍵回標準位置與大小按鈕 =====
+  let resetViewBtn = document.getElementById('reset-view-btn');
+  if (!resetViewBtn && chartsWrapper) {
+    resetViewBtn = document.createElement('button');
+    resetViewBtn.id = 'reset-view-btn';
+    resetViewBtn.type = 'button';
+    resetViewBtn.textContent = '↺ 標準視角';
+    resetViewBtn.title = '一鍵回到標準位置與大小';
+    Object.assign(resetViewBtn.style, {
+      position: 'fixed',
+      right: '88px',
+      bottom: '34px',
+      zIndex: '35',
+      background: 'rgba(26, 31, 46, 0.92)',
+      color: '#e0e3eb',
+      border: '1px solid #363c4e',
+      borderRadius: '6px',
+      padding: '5px 10px',
+      fontSize: '12px',
+      fontWeight: '600',
+      cursor: 'pointer',
+      boxShadow: '0 2px 8px rgba(0,0,0,0.35)'
+    });
+    document.body.appendChild(resetViewBtn);
+  }
+
   // ===== K 棒顏色規則：收 > 開 紅、收 < 開 綠、收 = 開 白 =====
   const COLOR_UP = '#ef5350';
   const COLOR_DOWN = '#26a69a';
@@ -548,6 +574,8 @@ function initApp() {
   let isPaneResizing = false;
   let customPaneHeights = null;
   let activeSnapLabel = '';
+  let mobileVerticalPanState = null;
+  let mainScaleMargins = { top: 0.14, bottom: 0.08 };
 
   try {
     const cached = JSON.parse(localStorage.getItem(WL_LOCAL_KEY) || 'null');
@@ -719,7 +747,8 @@ function initApp() {
     rightPriceScale: {
       borderColor: '#2a2e39',
       minimumWidth: getPriceScaleWidth(),
-      scaleMargins: { top: 0.14, bottom: 0.08 }
+      autoScale: true,
+      scaleMargins: { ...mainScaleMargins }
     },
     timeScale: { visible: false, tickMarkFormatter: formatAxisTick }
   });
@@ -731,6 +760,86 @@ function initApp() {
     ...baseOpts,
     timeScale: { borderColor: '#2a2e39', timeVisible: true, tickMarkFormatter: formatAxisTick }
   });
+
+  // ===== 一鍵回標準位置與大小 =====
+  function resetToStandardView() {
+    customPaneHeights = null;
+    mobileVerticalPanState = null;
+    mainScaleMargins = { top: 0.14, bottom: 0.08 };
+    chart.priceScale('right').applyOptions({
+      autoScale: true,
+      scaleMargins: { ...mainScaleMargins }
+    });
+    volChart.priceScale('right').applyOptions({ autoScale: true });
+    if (subIndicatorContainer.style.display !== 'none') {
+      subChart.priceScale('right').applyOptions({ autoScale: true });
+    }
+    syncAllChartSizes();
+    if (lastCandles.length) {
+      chart.timeScale().fitContent();
+      volChart.timeScale().fitContent();
+      if (subIndicatorContainer.style.display !== 'none') {
+        subChart.timeScale().fitContent();
+      }
+      keyboardBarIndex = lastCandles.length - 1;
+      activeSnapLabel = '';
+      updateLegends(lastCandles.at(-1));
+      updateSubLegend(lastCandles.at(-1).time);
+    }
+    requestAnimationFrame(renderDrawings);
+    statusBadge.style.color = '#90caf9';
+    statusBadge.textContent = `↺ 已恢復 ${currentName} [${TF_NAMES[currentInterval] || currentInterval}] 標準視角`;
+  }
+
+  if (resetViewBtn) {
+    resetViewBtn.onclick = () => resetToStandardView();
+  }
+
+  // ===== 手機主圖上下平移支援 =====
+  chartContainer.addEventListener('touchstart', e => {
+    if (!isMobile() || isDrawMode || dragState || isPaneResizing) return;
+    if (e.touches.length === 1) {
+      const t = e.touches[0];
+      const rect = chartContainer.getBoundingClientRect();
+      const mx = t.clientX - rect.left;
+      const my = t.clientY - rect.top;
+      const hit = hitTestWithDragMode(mx, my);
+      if (hit) return;
+
+      mobileVerticalPanState = {
+        startY: t.clientY,
+        baseTop: mainScaleMargins.top,
+        baseBottom: mainScaleMargins.bottom,
+        movedVertical: false
+      };
+    } else {
+      mobileVerticalPanState = null;
+    }
+  }, { passive: true });
+
+  chartContainer.addEventListener('touchmove', e => {
+    if (!mobileVerticalPanState || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const dy = t.clientY - mobileVerticalPanState.startY;
+    if (Math.abs(dy) < 6 && !mobileVerticalPanState.movedVertical) return;
+
+    mobileVerticalPanState.movedVertical = true;
+    const h = Math.max(120, chartContainer.clientHeight);
+    const deltaRatio = (dy / h) * 0.85;
+    const nextTop = Math.max(-0.6, Math.min(0.75, Number((mobileVerticalPanState.baseTop + deltaRatio).toFixed(4))));
+    const nextBottom = Math.max(-0.6, Math.min(0.75, Number((mobileVerticalPanState.baseBottom - deltaRatio).toFixed(4))));
+    mainScaleMargins = { top: nextTop, bottom: nextBottom };
+
+    chart.priceScale('right').applyOptions({
+      autoScale: false,
+      scaleMargins: { ...mainScaleMargins }
+    });
+    renderDrawings();
+  }, { passive: true });
+
+  chartContainer.addEventListener('touchend', () => {
+    mobileVerticalPanState = null;
+  }, { passive: true });
 
   function syncAllChartSizes() {
     const w = Math.max(1, chartsWrapper.clientWidth);
@@ -2277,6 +2386,8 @@ function initApp() {
       updateSubLegend(candles.at(-1).time);
     }
     if (fitView) {
+      mainScaleMargins = { top: 0.14, bottom: 0.08 };
+      chart.priceScale('right').applyOptions({ autoScale: true, scaleMargins: { ...mainScaleMargins } });
       chart.timeScale().fitContent();
       volChart.timeScale().fitContent();
       if (subIndicatorContainer.style.display !== 'none') {
