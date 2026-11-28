@@ -183,9 +183,16 @@ function initApp() {
   }
 
   function formatAxisTick(time) {
-    if (typeof time === 'number') return formatYmd(time);
+    if (typeof time === 'number') {
+      if (currentInterval === '1mo') {
+        const d = new Date(time * 1000);
+        return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}`;
+      }
+      return formatYmd(time);
+    }
     if (time && typeof time === 'object' && 'year' in time) {
       const mm = String(time.month).padStart(2, '0');
+      if (currentInterval === '1mo') return `${time.year}/${mm}`;
       const dd = String(time.day).padStart(2, '0');
       return `${time.year}/${mm}/${dd}`;
     }
@@ -289,7 +296,6 @@ function initApp() {
     return map;
   }
 
-  // 取得所有自選與非自選股票、指數的完整循環清單
   function getAllCycleSymbols() {
     const list = [];
     const seen = new Set();
@@ -305,14 +311,12 @@ function initApp() {
       });
     };
 
-    // 1. 自選族群項目
     (watchlistGroups || []).forEach(grp => {
       (grp.items || []).forEach(it => {
         addEntry(it.symbol, it.label || it.symbol, grp.name);
       });
     });
 
-    // 2. 下拉選單中所有非自選股票與指數（如台灣指數與熱門股、美國指數與熱門股等）
     if (symbolSelect) {
       const groups = symbolSelect.querySelectorAll('optgroup');
       if (groups.length) {
@@ -333,7 +337,6 @@ function initApp() {
       });
     }
 
-    // 3. 若目前看的是搜尋輸入的代號且不在上述清單內，也納入循環序列
     const curNorm = normalizeSymbolCode(currentSymbol);
     if (curNorm && !seen.has(curNorm)) {
       addEntry(curNorm, currentName || curNorm, '目前搜尋');
@@ -940,8 +943,34 @@ function initApp() {
   });
   const subChart = LightweightCharts.createChart(subIndicatorContainer, {
     ...baseOpts,
-    timeScale: { borderColor: '#2a2e39', timeVisible: true, tickMarkFormatter: formatAxisTick }
+    timeScale: { borderColor: '#2a2e39', timeVisible: false, tickMarkFormatter: formatAxisTick }
   });
+
+  function applyDefaultVisibleRange(candles) {
+    if (!candles || !candles.length) return;
+    const total = candles.length;
+    const defaultBarsMap = {
+      '1mo': 120,
+      '1wk': 130,
+      '1d': 150,
+      '60m': 160
+    };
+    const showBars = defaultBarsMap[currentInterval] || 140;
+    if (total > showBars) {
+      const range = { from: total - showBars, to: total + 2 };
+      chart.timeScale().setVisibleLogicalRange(range);
+      volChart.timeScale().setVisibleLogicalRange(range);
+      if (subIndicatorContainer.style.display !== 'none') {
+        subChart.timeScale().setVisibleLogicalRange(range);
+      }
+    } else {
+      chart.timeScale().fitContent();
+      volChart.timeScale().fitContent();
+      if (subIndicatorContainer.style.display !== 'none') {
+        subChart.timeScale().fitContent();
+      }
+    }
+  }
 
   // ===== 一鍵回標準位置與大小 =====
   function resetToStandardView() {
@@ -958,11 +987,7 @@ function initApp() {
     }
     syncAllChartSizes();
     if (lastCandles.length) {
-      chart.timeScale().fitContent();
-      volChart.timeScale().fitContent();
-      if (subIndicatorContainer.style.display !== 'none') {
-        subChart.timeScale().fitContent();
-      }
+      applyDefaultVisibleRange(lastCandles);
       keyboardBarIndex = lastCandles.length - 1;
       activeSnapLabel = '';
       updateLegends(lastCandles.at(-1));
@@ -1407,6 +1432,7 @@ function initApp() {
     const isMonth = interval === '1mo';
     const isWeek = interval === '1wk';
     const isMacdPeriod = interval === '1d' || interval === '60m';
+    const showTimeOnAxis = interval === '60m';
 
     kdKSeries.setData([]);
     kdDSeries.setData([]);
@@ -1420,7 +1446,14 @@ function initApp() {
     if (!isMonth && !isWeek && !isMacdPeriod) {
       subIndicatorContainer.style.display = 'none';
       resizerVolSub.style.display = 'none';
-      volChart.applyOptions({ timeScale: { visible: true, borderColor: '#2a2e39', timeVisible: true, tickMarkFormatter: formatAxisTick } });
+      volChart.applyOptions({
+        timeScale: {
+          visible: true,
+          borderColor: '#2a2e39',
+          timeVisible: showTimeOnAxis,
+          tickMarkFormatter: formatAxisTick
+        }
+      });
       syncAllChartSizes();
       return;
     }
@@ -1428,7 +1461,14 @@ function initApp() {
     subIndicatorContainer.style.display = 'block';
     resizerVolSub.style.display = 'block';
     volChart.applyOptions({ timeScale: { visible: false } });
-    subChart.applyOptions({ timeScale: { visible: true, borderColor: '#2a2e39', timeVisible: true, tickMarkFormatter: formatAxisTick } });
+    subChart.applyOptions({
+      timeScale: {
+        visible: true,
+        borderColor: '#2a2e39',
+        timeVisible: showTimeOnAxis,
+        tickMarkFormatter: formatAxisTick
+      }
+    });
     syncAllChartSizes();
 
     if (!candles.length) {
@@ -1666,7 +1706,6 @@ function initApp() {
     const plotW = chartContainer.clientWidth - getPriceScaleWidth();
     if (mx < 0 || mx > plotW) return null;
 
-    // 1. 優先檢查可獨立移動或刪除的標籤（純四方形 1/2 價格標籤、起終點量測標籤）
     for (let i = cloudShapes.length - 1; i >= 0; i--) {
       const s = cloudShapes[i];
       if (s.type === 'box' && hasBoxMidLine(s)) {
@@ -1684,7 +1723,6 @@ function initApp() {
       }
     }
 
-    // 2. 檢查已選取圖形的控制點與邊線
     if (selectedTarget?.kind === 'shape') {
       const idx = selectedTarget.index;
       const s = cloudShapes[idx];
@@ -1710,7 +1748,6 @@ function initApp() {
       }
     }
 
-    // 3. 檢查一般圖形本體與純四方形 1/2 實線
     for (let i = cloudShapes.length - 1; i >= 0; i--) {
       const s = cloudShapes[i];
       if (s.type === 'vline') {
@@ -1959,7 +1996,6 @@ function initApp() {
         drawCtx.setLineDash([]);
         drawCtx.shadowBlur = 0;
 
-        // 左右兩條垂直線 1/2 處的點
         const dotR = isShapeHighlighted ? 4.8 : Math.max(3.5, baseWidth + 1.5);
         [{ x: left, y: midY }, { x: right, y: midY }].forEach(pt => {
           drawCtx.beginPath();
@@ -1973,7 +2009,6 @@ function initApp() {
           }
         });
 
-        // 兩邊 1/2 處連成不同顏色的實線 + 可移動/可刪除的價格標籤
         if (hasBoxMidLine(shape)) {
           const midColor = getBoxMidLineColor(shape);
           drawCtx.save();
@@ -2018,7 +2053,6 @@ function initApp() {
         drawTag(`起 ${shape.p1.price}`, left + 4, p1.y - 9, color);
         drawTag(`終 ${shape.p2.price}`, left + 4, p2.y + 9, color);
 
-        // 靠近「終」(p2) 為 0.333x、靠近「起」(p1) 為 0.6667x，且每條倍數線與標籤使用不同於外框的顏色
         const ratios = Array.isArray(shape.ratios) && shape.ratios.length ? shape.ratios : getRatios();
         const diffFromEndToStart = shape.p1.price - shape.p2.price;
         ratios.forEach((r, rIdx) => {
@@ -2391,7 +2425,6 @@ function initApp() {
     if (!target) return;
     const docRef = getDrawDocRef(currentSymbol, currentInterval);
 
-    // 若選取的是純四方形 1/2 中線價格，僅移除 1/2 中線與價格，保留純四方形
     if (target.kind === 'shape' && target.subPart === 'midPrice') {
       const nextShapes = cloudShapes.map((s, i) => {
         if (i !== target.index) return s;
@@ -2567,6 +2600,9 @@ function initApp() {
   const fmtTime = t => {
     const d = new Date(t * 1000);
     const ymd = formatYmd(t);
+    if (currentInterval === '1mo') {
+      return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}`;
+    }
     return currentInterval === '60m'
       ? `${ymd} ${String(d.getHours()).padStart(2, '0')}:00`
       : ymd;
@@ -2709,11 +2745,7 @@ function initApp() {
     if (fitView) {
       mainScaleMargins = { top: 0.14, bottom: 0.08 };
       chart.priceScale('right').applyOptions({ autoScale: true, scaleMargins: { ...mainScaleMargins } });
-      chart.timeScale().fitContent();
-      volChart.timeScale().fitContent();
-      if (subIndicatorContainer.style.display !== 'none') {
-        subChart.timeScale().fitContent();
-      }
+      applyDefaultVisibleRange(candles);
     }
     syncAllChartSizes();
     requestAnimationFrame(renderDrawings);
