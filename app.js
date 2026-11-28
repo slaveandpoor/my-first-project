@@ -240,18 +240,56 @@ function initApp() {
     return map;
   }
 
-  function getFlatWatchlist() {
+  // 取得所有自選與非自選股票、指數的完整循環清單
+  function getAllCycleSymbols() {
     const list = [];
     const seen = new Set();
+
+    const addEntry = (rawSym, rawLabel, groupName) => {
+      const sym = normalizeSymbolCode(rawSym);
+      if (!sym || seen.has(sym)) return;
+      seen.add(sym);
+      list.push({
+        symbol: sym,
+        label: rawLabel || sym,
+        groupName: groupName || ''
+      });
+    };
+
+    // 1. 自選族群項目
     (watchlistGroups || []).forEach(grp => {
       (grp.items || []).forEach(it => {
-        const sym = normalizeSymbolCode(it.symbol);
-        if (sym && !seen.has(sym)) {
-          seen.add(sym);
-          list.push({ symbol: sym, label: it.label || sym, groupName: grp.name });
-        }
+        addEntry(it.symbol, it.label || it.symbol, grp.name);
       });
     });
+
+    // 2. 下拉選單中所有非自選股票與指數（如台灣指數與熱門股、美國指數與熱門股等）
+    if (symbolSelect) {
+      const groups = symbolSelect.querySelectorAll('optgroup');
+      if (groups.length) {
+        groups.forEach(og => {
+          if (og.dataset.customWl === '1' || og.id === 'fav-group') return;
+          const gName = og.label || '市場標的';
+          og.querySelectorAll('option').forEach(opt => {
+            if (!opt.value) return;
+            addEntry(opt.value, opt.textContent || opt.value, gName);
+          });
+        });
+      }
+      symbolSelect.querySelectorAll('option').forEach(opt => {
+        if (!opt.value) return;
+        const parentOg = opt.parentElement?.tagName === 'OPTGROUP' ? opt.parentElement : null;
+        if (parentOg?.dataset.customWl === '1' || parentOg?.id === 'fav-group') return;
+        addEntry(opt.value, opt.textContent || opt.value, parentOg?.label || '市場標的');
+      });
+    }
+
+    // 3. 若目前看的是搜尋輸入的代號且不在上述清單內，也納入循環序列
+    const curNorm = normalizeSymbolCode(currentSymbol);
+    if (curNorm && !seen.has(curNorm)) {
+      addEntry(curNorm, currentName || curNorm, '目前搜尋');
+    }
+
     return list;
   }
 
@@ -271,22 +309,23 @@ function initApp() {
   }
 
   function cycleWatchlistSymbol(delta) {
-    const wl = getFlatWatchlist();
-    if (!wl.length) {
+    const cycleList = getAllCycleSymbols();
+    if (!cycleList.length) {
       statusBadge.style.color = '#ffeb3b';
-      statusBadge.textContent = '⚠️ 自選名單目前沒有股票';
+      statusBadge.textContent = '⚠️ 目前沒有可循環切換的股票或指數';
       return;
     }
 
     const curNorm = normalizeSymbolCode(currentSymbol);
-    let idx = wl.findIndex(item => item.symbol === curNorm);
+    let idx = cycleList.findIndex(item => item.symbol === curNorm);
     if (idx === -1) idx = 0;
 
-    const nextIdx = (idx + delta + wl.length) % wl.length;
-    const nextItem = wl[nextIdx];
+    const nextIdx = (idx + delta + cycleList.length) % cycleList.length;
+    const nextItem = cycleList[nextIdx];
+    const dirLabel = delta > 0 ? '下一檔' : '上一檔';
 
     statusBadge.style.color = '#90caf9';
-    statusBadge.textContent = `⭐ [${nextIdx + 1}/${wl.length}] ${nextItem.label} (${TF_NAMES[currentInterval] || currentInterval})`;
+    statusBadge.textContent = `${dirLabel} [${nextIdx + 1}/${cycleList.length}] ${nextItem.label} (${TF_NAMES[currentInterval] || currentInterval})`;
     switchSymbol(nextItem.symbol);
   }
 
