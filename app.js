@@ -88,6 +88,18 @@ function initApp() {
     '60m': '60分線'
   };
 
+  // ===== 各時段獨立繪圖儲存輔助 =====
+  const getDrawDocRef = (sym = currentSymbol, intv = currentInterval) =>
+    db.collection('chart_drawings').doc(`${encodeURIComponent(sym)}__${intv}`);
+
+  const normalizeRawDrawings = (data, intv) => {
+    const rawLines = Array.isArray(data?.lines) ? data.lines : [];
+    const rawShapes = Array.isArray(data?.shapes) ? data.shapes : [];
+    const lines = rawLines.filter(item => !item.interval || item.interval === intv);
+    const shapes = rawShapes.filter(item => !item.interval || item.interval === intv);
+    return { lines, shapes };
+  };
+
   // ===== 自訂分類族群、排序、命名自選名單 =====
   const DEFAULT_WATCHLIST_GROUPS = [
     {
@@ -181,7 +193,7 @@ function initApp() {
 
   function cycleTimeframe(delta) {
     let idx = TF_ORDER.indexOf(currentInterval);
-    if (idx === -1) idx = 2; // 預設日線
+    if (idx === -1) idx = 2;
     const nextIdx = Math.max(0, Math.min(TF_ORDER.length - 1, idx + delta));
     const nextTf = TF_ORDER[nextIdx];
     if (nextTf === currentInterval) return;
@@ -599,15 +611,17 @@ function initApp() {
     const state = { ...noteModalState };
     closeNoteModal();
 
-    const docRef = db.collection('chart_drawings').doc(encodeURIComponent(currentSymbol));
+    const docRef = getDrawDocRef(currentSymbol, currentInterval);
 
     if (state.mode === 'create') {
       if (!text) return;
       const color = getActiveColor();
       const lineWidth = getActiveLineWidth();
       await docRef.set({
+        interval: currentInterval,
         shapes: firebase.firestore.FieldValue.arrayUnion({
           id: Date.now(),
+          interval: currentInterval,
           type: 'textBox',
           p1: state.p1,
           p2: state.p2,
@@ -626,15 +640,15 @@ function initApp() {
           selectedTarget = null;
           deleteSelectedBtn.disabled = true;
         }
-        await docRef.set({ shapes: nextShapes }, { merge: true });
+        await docRef.set({ interval: currentInterval, shapes: nextShapes }, { merge: true });
       } else {
         const nextShapes = cloudShapes.map((s, i) =>
-          i === state.shapeIndex ? { ...s, text } : s
+          i === state.shapeIndex ? { ...s, interval: currentInterval, text } : s
         );
         cloudShapes = nextShapes;
         renderDrawings();
         renderDrawingsList();
-        await docRef.set({ shapes: nextShapes }, { merge: true });
+        await docRef.set({ interval: currentInterval, shapes: nextShapes }, { merge: true });
       }
       updateStatusText();
     }
@@ -990,7 +1004,7 @@ function initApp() {
     subDataMap = new Map();
     const isMonth = interval === '1mo';
     const isWeek = interval === '1wk';
-    const isDay = interval === '1d';
+    const isMacdPeriod = interval === '1d' || interval === '60m';
 
     kdKSeries.setData([]);
     kdDSeries.setData([]);
@@ -1001,7 +1015,7 @@ function initApp() {
     macdHistSeries.setData([]);
     zeroRefSeries.setData([]);
 
-    if (!isMonth && !isWeek && !isDay) {
+    if (!isMonth && !isWeek && !isMacdPeriod) {
       subIndicatorContainer.style.display = 'none';
       resizerVolSub.style.display = 'none';
       volChart.applyOptions({ timeScale: { visible: true, borderColor: '#2a2e39', timeVisible: true } });
@@ -1065,7 +1079,7 @@ function initApp() {
       bias18Series.setData(b18Data);
       bias6Series.setData(b6Data);
       zeroRefSeries.setData(zeroData);
-    } else if (isDay) {
+    } else if (isMacdPeriod) {
       const closes = candles.map(c => c.close);
       const ema12 = calcEMA(closes, 12);
       const ema26 = calcEMA(closes, 26);
@@ -1857,8 +1871,8 @@ function initApp() {
       setTimeout(() => { suppressNextClick = false; }, 60);
       renderDrawingsList();
       updateStatusText();
-      const docRef = db.collection('chart_drawings').doc(encodeURIComponent(currentSymbol));
-      await docRef.set({ lines: cloudLines, shapes: cloudShapes }, { merge: true });
+      const docRef = getDrawDocRef(currentSymbol, currentInterval);
+      await docRef.set({ interval: currentInterval, lines: cloudLines, shapes: cloudShapes }, { merge: true });
     }
   });
 
@@ -1881,17 +1895,17 @@ function initApp() {
 
   async function deleteTarget(target) {
     if (!target) return;
-    const docRef = db.collection('chart_drawings').doc(encodeURIComponent(currentSymbol));
+    const docRef = getDrawDocRef(currentSymbol, currentInterval);
     if (target.kind === 'line') {
       const nextLines = cloudLines.filter((_, i) => i !== target.index);
       selectedTarget = null;
       hoveredTarget = null;
-      await docRef.set({ lines: nextLines }, { merge: true });
+      await docRef.set({ interval: currentInterval, lines: nextLines }, { merge: true });
     } else if (target.kind === 'shape') {
       const nextShapes = cloudShapes.filter((_, i) => i !== target.index);
       selectedTarget = null;
       hoveredTarget = null;
-      await docRef.set({ shapes: nextShapes }, { merge: true });
+      await docRef.set({ interval: currentInterval, shapes: nextShapes }, { merge: true });
     }
   }
 
@@ -1932,7 +1946,7 @@ function initApp() {
     ];
 
     if (!items.length) {
-      drawingsListEl.innerHTML = '<div style="color:#9598a1; font-size:12px; padding:12px; text-align:center;">目前無任何雲端繪圖</div>';
+      drawingsListEl.innerHTML = `<div style="color:#9598a1; font-size:12px; padding:12px; text-align:center;">目前「${TF_NAMES[currentInterval] || currentInterval}」無任何雲端繪圖</div>`;
       return;
     }
 
@@ -1984,7 +1998,8 @@ function initApp() {
     const nextShapes = cloudShapes.filter((_, i) => !shapeDelSet.has(i));
     selectedTarget = null;
     hoveredTarget = null;
-    await db.collection('chart_drawings').doc(encodeURIComponent(currentSymbol)).set({
+    await getDrawDocRef(currentSymbol, currentInterval).set({
+      interval: currentInterval,
       lines: nextLines,
       shapes: nextShapes
     }, { merge: true });
@@ -2096,7 +2111,7 @@ function initApp() {
       `<span style="color:#a5d6a7">上下影線比:${m.upperLowerShadowRatio}</span>`;
 
     ohlcLegend.innerHTML =
-      `<strong style="color:#fff">${currentName} (${currentSymbol})</strong>  時間: ${fmtTime(bar.time)}  ` +
+      `<strong style="color:#fff">${currentName} (${currentSymbol}) [${TF_NAMES[currentInterval] || currentInterval}]</strong>  時間: ${fmtTime(bar.time)}  ` +
       `開:<span style="color:${clr}">${bar.open}</span>  高:<span style="color:${clr}">${bar.high}</span>  ` +
       `低:<span style="color:${clr}">${bar.low}</span>  收:<span style="color:${clr}">${bar.close}</span>` +
       metricsHtml + maHtml + bbHtml;
@@ -2273,30 +2288,41 @@ function initApp() {
   });
 
   function updateStatusText() {
+    const tfLabel = TF_NAMES[currentInterval] || currentInterval;
     if (isDrawMode) {
       const toolName = drawToolSelect.options[drawToolSelect.selectedIndex].text;
       statusBadge.style.color = '#ffeb3b';
-      statusBadge.textContent = pendingPoint ? `🟢 ${toolName}：點目標點` : `🟢 ${toolName}：點起始點`;
+      statusBadge.textContent = pendingPoint ? `🟢 [${tfLabel}] ${toolName}：點目標點` : `🟢 [${tfLabel}] ${toolName}：點起始點`;
     } else if (selectedTarget) {
       const item = selectedTarget.kind === 'line' ? cloudLines[selectedTarget.index] : cloudShapes[selectedTarget.index];
       statusBadge.style.color = '#ffeb3b';
-      statusBadge.textContent = item ? `🎯 已選取：${describeItem(selectedTarget.kind, item)}` : `☁️ ${currentName}`;
+      statusBadge.textContent = item ? `🎯 [${tfLabel}] 已選取：${describeItem(selectedTarget.kind, item)}` : `☁️ ${currentName}`;
     } else {
       statusBadge.style.color = '#4caf50';
       const total = cloudLines.length + cloudShapes.length;
-      statusBadge.textContent = `☁️ ${currentName} (${currentSymbol}) | ${total}圖`;
+      statusBadge.textContent = `☁️ ${currentName} (${currentSymbol}) [${tfLabel}] | ${total}圖`;
     }
   }
 
-  function subscribeCloud(sym) {
+  function subscribeCloud(sym, intv = currentInterval) {
     if (unsub) unsub();
-    unsub = db.collection('chart_drawings').doc(encodeURIComponent(sym)).onSnapshot(doc => {
+    priceLines.forEach(l => candleSeries.removePriceLine(l));
+    priceLines = [];
+    cloudLines = [];
+    cloudShapes = [];
+    selectedTarget = null;
+    hoveredTarget = null;
+    deleteSelectedBtn.disabled = true;
+    renderDrawings();
+    renderDrawingsList();
+
+    unsub = getDrawDocRef(sym, intv).onSnapshot(doc => {
       if (dragState) return;
       priceLines.forEach(l => candleSeries.removePriceLine(l));
       priceLines = [];
-      const data = doc.exists ? doc.data() : {};
-      cloudLines = data.lines || [];
-      cloudShapes = data.shapes || [];
+      const normalized = normalizeRawDrawings(doc.exists ? doc.data() : {}, intv);
+      cloudLines = normalized.lines;
+      cloudShapes = normalized.shapes;
 
       cloudLines.forEach(item => priceLines.push(candleSeries.createPriceLine({
         price: item.price,
@@ -2336,7 +2362,7 @@ function initApp() {
         }
         updateFavButtonState();
         renderAllSeries(lastCandles, true);
-        subscribeCloud(currentSymbol);
+        subscribeCloud(currentSymbol, currentInterval);
       } else if (res.data.length && lastCandles.length) {
         const map = new Map(lastCandles.map(c => [c.time, c]));
         res.data.forEach(bar => map.set(bar.time, bar));
@@ -2370,26 +2396,26 @@ function initApp() {
   async function applyColorChange(newColor) {
     renderDrawings();
     if (!selectedTarget) return;
-    const docRef = db.collection('chart_drawings').doc(encodeURIComponent(currentSymbol));
+    const docRef = getDrawDocRef(currentSymbol, currentInterval);
     if (selectedTarget.kind === 'line') {
-      const nextLines = cloudLines.map((l, i) => i === selectedTarget.index ? { ...l, color: newColor } : l);
-      await docRef.set({ lines: nextLines }, { merge: true });
+      const nextLines = cloudLines.map((l, i) => i === selectedTarget.index ? { ...l, interval: currentInterval, color: newColor } : l);
+      await docRef.set({ interval: currentInterval, lines: nextLines }, { merge: true });
     } else {
-      const nextShapes = cloudShapes.map((s, i) => i === selectedTarget.index ? { ...s, color: newColor } : s);
-      await docRef.set({ shapes: nextShapes }, { merge: true });
+      const nextShapes = cloudShapes.map((s, i) => i === selectedTarget.index ? { ...s, interval: currentInterval, color: newColor } : s);
+      await docRef.set({ interval: currentInterval, shapes: nextShapes }, { merge: true });
     }
   }
 
   async function applyLineWidthChange(newWidth) {
     renderDrawings();
     if (!selectedTarget) return;
-    const docRef = db.collection('chart_drawings').doc(encodeURIComponent(currentSymbol));
+    const docRef = getDrawDocRef(currentSymbol, currentInterval);
     if (selectedTarget.kind === 'line') {
-      const nextLines = cloudLines.map((l, i) => i === selectedTarget.index ? { ...l, lineWidth: newWidth } : l);
-      await docRef.set({ lines: nextLines }, { merge: true });
+      const nextLines = cloudLines.map((l, i) => i === selectedTarget.index ? { ...l, interval: currentInterval, lineWidth: newWidth } : l);
+      await docRef.set({ interval: currentInterval, lines: nextLines }, { merge: true });
     } else {
-      const nextShapes = cloudShapes.map((s, i) => i === selectedTarget.index ? { ...s, lineWidth: newWidth } : s);
-      await docRef.set({ shapes: nextShapes }, { merge: true });
+      const nextShapes = cloudShapes.map((s, i) => i === selectedTarget.index ? { ...s, interval: currentInterval, lineWidth: newWidth } : s);
+      await docRef.set({ interval: currentInterval, shapes: nextShapes }, { merge: true });
     }
   }
 
@@ -2409,13 +2435,13 @@ function initApp() {
   async function applyNewRatiosToRects() {
     const ratios = getRatios();
     renderDrawings();
-    const docRef = db.collection('chart_drawings').doc(encodeURIComponent(currentSymbol));
+    const docRef = getDrawDocRef(currentSymbol, currentInterval);
     if (selectedTarget?.kind === 'shape' && cloudShapes[selectedTarget.index]?.type === 'rect') {
-      const updated = cloudShapes.map((s, i) => i === selectedTarget.index ? { ...s, ratios } : s);
-      await docRef.set({ shapes: updated }, { merge: true });
+      const updated = cloudShapes.map((s, i) => i === selectedTarget.index ? { ...s, interval: currentInterval, ratios } : s);
+      await docRef.set({ interval: currentInterval, shapes: updated }, { merge: true });
     } else if (cloudShapes.some(s => s.type === 'rect')) {
-      const updated = cloudShapes.map(s => s.type === 'rect' ? { ...s, ratios } : s);
-      await docRef.set({ shapes: updated }, { merge: true });
+      const updated = cloudShapes.map(s => s.type === 'rect' ? { ...s, interval: currentInterval, ratios } : s);
+      await docRef.set({ interval: currentInterval, shapes: updated }, { merge: true });
     }
   }
   rectRatiosInput.onchange = applyNewRatiosToRects;
@@ -2454,7 +2480,7 @@ function initApp() {
     selectedTarget = null;
     hoveredTarget = null;
     deleteSelectedBtn.disabled = true;
-    db.collection('chart_drawings').doc(encodeURIComponent(currentSymbol)).set({ lines: [], shapes: [] });
+    getDrawDocRef(currentSymbol, currentInterval).set({ interval: currentInterval, lines: [], shapes: [] });
   };
 
   window.addEventListener('keydown', async e => {
@@ -2521,7 +2547,7 @@ function initApp() {
     const tool = drawToolSelect.value;
     const color = getActiveColor();
     const lineWidth = getActiveLineWidth();
-    const docRef = db.collection('chart_drawings').doc(encodeURIComponent(currentSymbol));
+    const docRef = getDrawDocRef(currentSymbol, currentInterval);
 
     if (tool === 'hline') {
       const price = candleSeries.coordinateToPrice(p.point.y);
@@ -2529,7 +2555,9 @@ function initApp() {
         isDrawMode = false;
         drawBtn.classList.remove('active');
         await docRef.set({
+          interval: currentInterval,
           lines: firebase.firestore.FieldValue.arrayUnion({
+            interval: currentInterval,
             price: Number(price.toFixed(2)),
             color,
             lineWidth
@@ -2547,8 +2575,10 @@ function initApp() {
       isDrawMode = false;
       drawBtn.classList.remove('active');
       await docRef.set({
+        interval: currentInterval,
         shapes: firebase.firestore.FieldValue.arrayUnion({
           id: Date.now(),
+          interval: currentInterval,
           type: 'vline',
           p1: pt,
           color,
@@ -2580,6 +2610,7 @@ function initApp() {
 
       const shape = {
         id: Date.now(),
+        interval: currentInterval,
         type: tool,
         p1,
         p2,
@@ -2599,6 +2630,7 @@ function initApp() {
         };
       }
       await docRef.set({
+        interval: currentInterval,
         shapes: firebase.firestore.FieldValue.arrayUnion(shape)
       }, { merge: true });
     }
