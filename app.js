@@ -2952,7 +2952,7 @@ function initApp() {
       const res = await window.MarketAPI.fetchCandles(sym, intv, silent);
       if (!silent) {
         currentSymbol = res.sym;
-        lastCandles = res.data;
+        lastCandles = window.MarketAPI.normalizeCandlesForInterval(res.data, intv);
         const customMatch = findWatchlistItem(currentSymbol);
         currentName = customMatch?.item?.label || await window.MarketAPI.fetchChineseName(currentSymbol, symbolSelect, favMap);
         if (symbolSelect.querySelector(`option[value="${currentSymbol}"]`)) {
@@ -2962,9 +2962,8 @@ function initApp() {
         renderAllSeries(lastCandles, true);
         subscribeCloud(currentSymbol, currentInterval);
       } else if (res.data.length && lastCandles.length) {
-        const map = new Map(lastCandles.map(c => [c.time, c]));
-        res.data.forEach(bar => map.set(bar.time, bar));
-        lastCandles = Array.from(map.values()).sort((a, b) => a.time - b.time);
+        const merged = window.MarketAPI.normalizeCandlesForInterval([...lastCandles, ...res.data], intv);
+        lastCandles = merged;
         renderAllSeries(lastCandles, false);
       }
     } catch (err) {
