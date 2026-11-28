@@ -114,7 +114,7 @@ window.MarketAPI = {
     }
 
     const candidates = /^[0-9]{4,6}[A-Z]?$/.test(rawSym) ? [`${rawSym}.TW`, `${rawSym}.TWO`] : [rawSym];
-    const quickRange = isIncremental ? (intv === '60m' ? '5d' : '1mo') : null;
+    const quickRange = isIncremental ? (intv === '60m' ? '5d' : (intv === '1d' ? '1mo' : '6mo')) : null;
 
     for (const cSym of candidates) {
       const data = await this.queryYahoo(cSym, intv, quickRange);
