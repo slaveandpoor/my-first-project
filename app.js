@@ -594,6 +594,15 @@ function initApp() {
     return (!Number.isNaN(w) && w >= 1 && w <= 10) ? w : 2;
   }
 
+  // ===== 四方形(倍數) 各倍率線使用不同於外框的顏色 =====
+  const RECT_RATIO_PALETTE = ['#ffeb3b', '#00e5ff', '#ff9800', '#e040fb', '#69f0ae', '#ff5252'];
+  function getRectRatioColor(boxColor, ratioIndex) {
+    const normBox = String(boxColor || '#2962ff').trim().toLowerCase();
+    const filtered = RECT_RATIO_PALETTE.filter(c => c.toLowerCase() !== normBox);
+    const pool = filtered.length ? filtered : RECT_RATIO_PALETTE;
+    return pool[ratioIndex % pool.length];
+  }
+
   // ===== 純四方形 1/2 中線與價格標籤輔助 =====
   function hasBoxMidLine(shape) {
     return shape?.type === 'box' && shape.showMidLine !== false;
@@ -1899,23 +1908,25 @@ function initApp() {
         drawTag(`起 ${shape.p1.price}`, left + 4, p1.y - 9, color);
         drawTag(`終 ${shape.p2.price}`, left + 4, p2.y + 9, color);
 
+        // 靠近「終」(p2) 為 0.333x、靠近「起」(p1) 為 0.6667x，且每條倍數線與標籤使用不同於外框的顏色
         const ratios = Array.isArray(shape.ratios) && shape.ratios.length ? shape.ratios : getRatios();
-        const diff = shape.p2.price - shape.p1.price;
-        ratios.forEach(r => {
-          const targetPrice = Number((shape.p1.price + diff * r).toFixed(2));
+        const diffFromEndToStart = shape.p1.price - shape.p2.price;
+        ratios.forEach((r, rIdx) => {
+          const targetPrice = Number((shape.p2.price + diffFromEndToStart * r).toFixed(2));
           const py = candleSeries.priceToCoordinate(targetPrice);
           if (py !== null) {
+            const lineClr = getRectRatioColor(color, rIdx);
             drawCtx.save();
             drawCtx.beginPath();
             drawCtx.setLineDash([4, 3]);
-            drawCtx.strokeStyle = color;
-            drawCtx.lineWidth = isShapeHighlighted ? 1.8 : 1.2;
+            drawCtx.strokeStyle = lineClr;
+            drawCtx.lineWidth = isShapeHighlighted ? 1.8 : 1.3;
             drawCtx.moveTo(left, py);
             drawCtx.lineTo(right, py);
             drawCtx.stroke();
             drawCtx.restore();
 
-            drawTag(`${r}x : ${targetPrice}`, right - 4, py, color, 'right');
+            drawTag(`${r}x : ${targetPrice}`, right - 4, py, lineClr, 'right', false, isShapeHighlighted);
           }
         });
         if (isShapeHighlighted) {
