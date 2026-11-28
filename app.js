@@ -594,6 +594,71 @@ function initApp() {
     return (!Number.isNaN(w) && w >= 1 && w <= 10) ? w : 2;
   }
 
+  // ===== 純四方形 1/2 中線與價格標籤輔助 =====
+  function hasBoxMidLine(shape) {
+    return shape?.type === 'box' && shape.showMidLine !== false;
+  }
+
+  function getBoxMidLineColor(shape) {
+    if (shape?.midLineColor) return shape.midLineColor;
+    const base = String(shape?.color || '#2962ff').toLowerCase();
+    return (base === '#ffeb3b' || base === '#ffd54f') ? '#00e5ff' : '#ffeb3b';
+  }
+
+  function getBoxMidGeometry(shape) {
+    if (!hasBoxMidLine(shape)) return null;
+    const p1 = pointToPixel(shape.p1);
+    const p2 = pointToPixel(shape.p2);
+    if (!p1 || !p2) return null;
+    const left = Math.min(p1.x, p2.x);
+    const right = Math.max(p1.x, p2.x);
+    const top = Math.min(p1.y, p2.y);
+    const bottom = Math.max(p1.y, p2.y);
+    const midY = (top + bottom) / 2;
+    const midPriceRaw = candleSeries.coordinateToPrice(midY);
+    const midPrice = midPriceRaw !== null && midPriceRaw !== undefined ? Number(Number(midPriceRaw).toFixed(2)) : null;
+
+    let labelX = (left + right) / 2;
+    let labelY = midY;
+    if (shape.midPricePos && shape.midPricePos.price != null) {
+      const customPx = pointToPixel(shape.midPricePos);
+      if (customPx) {
+        labelX = customPx.x;
+        labelY = customPx.y;
+      }
+    }
+
+    const displayPrice = shape.midPricePos?.price != null
+      ? Number(Number(shape.midPricePos.price).toFixed(2))
+      : midPrice;
+    const labelText = displayPrice != null ? `${displayPrice}` : '';
+
+    drawCtx.save();
+    drawCtx.font = isMobile() ? 'bold 10px sans-serif' : 'bold 11px sans-serif';
+    const padX = 6, h = 17;
+    const w = drawCtx.measureText(labelText).width + padX * 2;
+    drawCtx.restore();
+
+    return {
+      left,
+      right,
+      top,
+      bottom,
+      midY,
+      midPrice,
+      displayPrice,
+      labelText,
+      labelRect: labelText ? {
+        x: labelX - w / 2,
+        y: labelY - h / 2,
+        w,
+        h,
+        centerX: labelX,
+        centerY: labelY
+      } : null
+    };
+  }
+
   function calcStartToTargetStats(p1, p2) {
     const startVal = Number(p1?.price);
     const targetVal = Number(p2?.price);
@@ -1482,8 +1547,16 @@ function initApp() {
     const plotW = chartContainer.clientWidth - getPriceScaleWidth();
     if (mx < 0 || mx > plotW) return null;
 
+    // 1. 優先檢查可獨立移動或刪除的標籤（純四方形 1/2 價格標籤、起終點量測標籤）
     for (let i = cloudShapes.length - 1; i >= 0; i--) {
       const s = cloudShapes[i];
+      if (s.type === 'box' && hasBoxMidLine(s)) {
+        const geo = getBoxMidGeometry(s);
+        const lr = geo?.labelRect;
+        if (lr && mx >= lr.x - 4 && mx <= lr.x + lr.w + 4 && my >= lr.y - 4 && my <= lr.y + lr.h + 4) {
+          return { target: { kind: 'shape', index: i, subPart: 'midPrice' }, mode: 'midPrice' };
+        }
+      }
       if (s.type === 'measure') {
         const box = getMeasureLabelBoxRect(s);
         if (box && mx >= box.x - 4 && mx <= box.x + box.w + 4 && my >= box.y - 4 && my <= box.y + box.h + 4) {
@@ -1492,31 +1565,33 @@ function initApp() {
       }
     }
 
+    // 2. 檢查已選取圖形的控制點與邊線
     if (selectedTarget?.kind === 'shape') {
       const idx = selectedTarget.index;
       const s = cloudShapes[idx];
       if (s) {
         if (s.type === 'trend' || s.type === 'ray' || s.type === 'ellipse' || s.type === 'measure') {
           const p1 = pointToPixel(s.p1), p2 = pointToPixel(s.p2);
-          if (p1 && Math.hypot(mx - p1.x, my - p1.y) <= handleTol) return { target: selectedTarget, mode: 'p1' };
-          if (p2 && Math.hypot(mx - p2.x, my - p2.y) <= handleTol) return { target: selectedTarget, mode: 'p2' };
+          if (p1 && Math.hypot(mx - p1.x, my - p1.y) <= handleTol) return { target: { kind: 'shape', index: idx }, mode: 'p1' };
+          if (p2 && Math.hypot(mx - p2.x, my - p2.y) <= handleTol) return { target: { kind: 'shape', index: idx }, mode: 'p2' };
         }
         if (s.type === 'rect' || s.type === 'box' || s.type === 'textBox') {
           const p1 = pointToPixel(s.p1), p2 = pointToPixel(s.p2);
-          if (p1 && Math.hypot(mx - p1.x, my - p1.y) <= handleTol) return { target: selectedTarget, mode: 'p1' };
-          if (p2 && Math.hypot(mx - p2.x, my - p2.y) <= handleTol) return { target: selectedTarget, mode: 'p2' };
+          if (p1 && Math.hypot(mx - p1.x, my - p1.y) <= handleTol) return { target: { kind: 'shape', index: idx }, mode: 'p1' };
+          if (p2 && Math.hypot(mx - p2.x, my - p2.y) <= handleTol) return { target: { kind: 'shape', index: idx }, mode: 'p2' };
           if (p1 && p2) {
             const left = Math.min(p1.x, p2.x), right = Math.max(p1.x, p2.x);
             const top = Math.min(p1.y, p2.y), bottom = Math.max(p1.y, p2.y);
-            if (Math.abs(my - top) <= lineTol && mx >= left && mx <= right) return { target: selectedTarget, mode: 'top' };
-            if (Math.abs(my - bottom) <= lineTol && mx >= left && mx <= right) return { target: selectedTarget, mode: 'bottom' };
-            if (Math.abs(mx - left) <= lineTol && my >= top && my <= bottom) return { target: selectedTarget, mode: 'left' };
-            if (Math.abs(mx - right) <= lineTol && my >= top && my <= bottom) return { target: selectedTarget, mode: 'right' };
+            if (Math.abs(my - top) <= lineTol && mx >= left && mx <= right) return { target: { kind: 'shape', index: idx }, mode: 'top' };
+            if (Math.abs(my - bottom) <= lineTol && mx >= left && mx <= right) return { target: { kind: 'shape', index: idx }, mode: 'bottom' };
+            if (Math.abs(mx - left) <= lineTol && my >= top && my <= bottom) return { target: { kind: 'shape', index: idx }, mode: 'left' };
+            if (Math.abs(mx - right) <= lineTol && my >= top && my <= bottom) return { target: { kind: 'shape', index: idx }, mode: 'right' };
           }
         }
       }
     }
 
+    // 3. 檢查一般圖形本體與純四方形 1/2 實線
     for (let i = cloudShapes.length - 1; i >= 0; i--) {
       const s = cloudShapes[i];
       if (s.type === 'vline') {
@@ -1577,6 +1652,11 @@ function initApp() {
   }
 
   function isSameTarget(a, b) {
+    if (!a || !b || a.kind !== b.kind || a.index !== b.index) return false;
+    return (a.subPart || null) === (b.subPart || null);
+  }
+
+  function isSameShapeOrLine(a, b) {
     return a && b && a.kind === b.kind && a.index === b.index;
   }
 
@@ -1611,7 +1691,9 @@ function initApp() {
     drawCtx.restore();
   }
 
-  function drawSingleShape(shape, isPreview = false, isHighlighted = false) {
+  function drawSingleShape(shape, isPreview = false, highlightState = {}) {
+    const isShapeHighlighted = Boolean(highlightState.shape);
+    const isMidPriceHighlighted = Boolean(highlightState.midPrice);
     const color = shape.color || '#2962ff';
     const baseWidth = Number(shape.lineWidth) || 2;
     const w = chartContainer.clientWidth - getPriceScaleWidth();
@@ -1622,8 +1704,8 @@ function initApp() {
     drawCtx.clip();
 
     drawCtx.strokeStyle = color;
-    drawCtx.lineWidth = isHighlighted ? baseWidth + 1.5 : baseWidth;
-    if (isHighlighted) {
+    drawCtx.lineWidth = isShapeHighlighted ? baseWidth + 1.5 : baseWidth;
+    if (isShapeHighlighted) {
       drawCtx.shadowColor = color;
       drawCtx.shadowBlur = 8;
     }
@@ -1640,7 +1722,7 @@ function initApp() {
         drawCtx.shadowBlur = 0;
         const label = shape.p1.time ? fmtTime(shape.p1.time) : `idx:${Math.round(shape.p1.logical)}`;
         drawTag(label, p1.x + 4, h - 18, color, 'left');
-        if (isHighlighted) drawHandle({ x: p1.x, y: h / 2 }, color);
+        if (isShapeHighlighted) drawHandle({ x: p1.x, y: h / 2 }, color);
       }
     } else if (shape.type === 'trend' || shape.type === 'ray') {
       const p1 = pointToPixel(shape.p1);
@@ -1670,10 +1752,10 @@ function initApp() {
         drawCtx.shadowBlur = 0;
         [p1, p2].forEach(pt => {
           drawCtx.beginPath();
-          drawCtx.arc(pt.x, pt.y, isHighlighted ? 5.5 : Math.max(3.5, baseWidth + 1.5), 0, Math.PI * 2);
-          drawCtx.fillStyle = isHighlighted ? '#fff' : color;
+          drawCtx.arc(pt.x, pt.y, isShapeHighlighted ? 5.5 : Math.max(3.5, baseWidth + 1.5), 0, Math.PI * 2);
+          drawCtx.fillStyle = isShapeHighlighted ? '#fff' : color;
           drawCtx.fill();
-          if (isHighlighted) {
+          if (isShapeHighlighted) {
             drawCtx.strokeStyle = color;
             drawCtx.lineWidth = 2.2;
             drawCtx.stroke();
@@ -1698,10 +1780,10 @@ function initApp() {
         drawCtx.shadowBlur = 0;
         [p1, p2].forEach(pt => {
           drawCtx.beginPath();
-          drawCtx.arc(pt.x, pt.y, isHighlighted ? 5.5 : Math.max(3.5, baseWidth + 1.5), 0, Math.PI * 2);
-          drawCtx.fillStyle = isHighlighted ? '#fff' : color;
+          drawCtx.arc(pt.x, pt.y, isShapeHighlighted ? 5.5 : Math.max(3.5, baseWidth + 1.5), 0, Math.PI * 2);
+          drawCtx.fillStyle = isShapeHighlighted ? '#fff' : color;
           drawCtx.fill();
-          if (isHighlighted) {
+          if (isShapeHighlighted) {
             drawCtx.strokeStyle = color;
             drawCtx.lineWidth = 2.2;
             drawCtx.stroke();
@@ -1712,12 +1794,12 @@ function initApp() {
         const summaryLabel = `${stats.pctDisplay} | 差 ${stats.diffStr}`;
         const labelPt = pointToPixel(getMeasureLabelPoint(shape));
         if (labelPt) {
-          drawTag(summaryLabel, labelPt.x, labelPt.y, color, 'center', true, isHighlighted);
+          drawTag(summaryLabel, labelPt.x, labelPt.y, color, 'center', true, isShapeHighlighted);
         }
         drawTag(`起 ${shape.p1.price}`, p1.x + 6, p1.y + 11, color);
         drawTag(`終 ${shape.p2.price}`, p2.x + 6, p2.y + 11, color);
 
-        if (isHighlighted) {
+        if (isShapeHighlighted) {
           drawHandle(p1, color);
           drawHandle(p2, color);
         }
@@ -1732,11 +1814,11 @@ function initApp() {
         const ry = Math.max(1, Math.abs(p2.y - p1.y) / 2);
         drawCtx.beginPath();
         drawCtx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
-        drawCtx.fillStyle = color + (isHighlighted ? '38' : '22');
+        drawCtx.fillStyle = color + (isShapeHighlighted ? '38' : '22');
         drawCtx.fill();
         drawCtx.stroke();
         drawCtx.shadowBlur = 0;
-        if (isHighlighted) {
+        if (isShapeHighlighted) {
           drawHandle(p1, color);
           drawHandle(p2, color);
         }
@@ -1751,24 +1833,53 @@ function initApp() {
         const bottom = Math.max(p1.y, p2.y);
         const midY = (top + bottom) / 2;
 
-        drawCtx.fillStyle = color + (isHighlighted ? '2e' : '16');
+        drawCtx.fillStyle = color + (isShapeHighlighted ? '2e' : '16');
         drawCtx.fillRect(left, top, right - left, bottom - top);
         drawCtx.strokeRect(left, top, right - left, bottom - top);
 
         drawCtx.setLineDash([]);
         drawCtx.shadowBlur = 0;
-        const dotR = isHighlighted ? 4.8 : Math.max(3.5, baseWidth + 1.5);
+
+        // 左右兩條垂直線 1/2 處的點
+        const dotR = isShapeHighlighted ? 4.8 : Math.max(3.5, baseWidth + 1.5);
         [{ x: left, y: midY }, { x: right, y: midY }].forEach(pt => {
           drawCtx.beginPath();
           drawCtx.arc(pt.x, pt.y, dotR, 0, Math.PI * 2);
-          drawCtx.fillStyle = isHighlighted ? '#ffffff' : color;
+          drawCtx.fillStyle = isShapeHighlighted ? '#ffffff' : color;
           drawCtx.fill();
-          if (isHighlighted) {
+          if (isShapeHighlighted) {
             drawCtx.strokeStyle = color;
             drawCtx.lineWidth = 2;
             drawCtx.stroke();
           }
         });
+
+        // 兩邊 1/2 處連成不同顏色的實線 + 可移動/可刪除的價格標籤
+        if (hasBoxMidLine(shape)) {
+          const midColor = getBoxMidLineColor(shape);
+          drawCtx.save();
+          drawCtx.beginPath();
+          drawCtx.setLineDash([]);
+          drawCtx.strokeStyle = midColor;
+          drawCtx.lineWidth = (isShapeHighlighted || isMidPriceHighlighted) ? Math.max(2, baseWidth) : Math.max(1.5, baseWidth - 0.5);
+          drawCtx.moveTo(left, midY);
+          drawCtx.lineTo(right, midY);
+          drawCtx.stroke();
+          drawCtx.restore();
+
+          const geo = getBoxMidGeometry(shape);
+          if (geo?.labelRect && geo.labelText) {
+            drawTag(
+              geo.labelText,
+              geo.labelRect.centerX,
+              geo.labelRect.centerY,
+              midColor,
+              'center',
+              true,
+              isMidPriceHighlighted || isShapeHighlighted
+            );
+          }
+        }
       }
     } else if (shape.type === 'rect') {
       const p1 = pointToPixel(shape.p1);
@@ -1779,7 +1890,7 @@ function initApp() {
         const top = Math.min(p1.y, p2.y);
         const bottom = Math.max(p1.y, p2.y);
 
-        drawCtx.fillStyle = color + (isHighlighted ? '30' : '18');
+        drawCtx.fillStyle = color + (isShapeHighlighted ? '30' : '18');
         drawCtx.fillRect(left, top, right - left, bottom - top);
         drawCtx.strokeRect(left, top, right - left, bottom - top);
 
@@ -1798,7 +1909,7 @@ function initApp() {
             drawCtx.beginPath();
             drawCtx.setLineDash([4, 3]);
             drawCtx.strokeStyle = color;
-            drawCtx.lineWidth = isHighlighted ? 1.8 : 1.2;
+            drawCtx.lineWidth = isShapeHighlighted ? 1.8 : 1.2;
             drawCtx.moveTo(left, py);
             drawCtx.lineTo(right, py);
             drawCtx.stroke();
@@ -1807,7 +1918,7 @@ function initApp() {
             drawTag(`${r}x : ${targetPrice}`, right - 4, py, color, 'right');
           }
         });
-        if (isHighlighted) {
+        if (isShapeHighlighted) {
           drawHandle(p1, color);
           drawHandle(p2, color);
         }
@@ -1862,7 +1973,7 @@ function initApp() {
           });
         }
 
-        if (isHighlighted) {
+        if (isShapeHighlighted) {
           drawHandle(p1, color);
           drawHandle(p2, color);
         }
@@ -1951,9 +2062,17 @@ function initApp() {
     drawCandlePriceMarkers();
 
     cloudShapes.forEach((s, idx) => {
-      const target = { kind: 'shape', index: idx };
-      const isHighlighted = isSameTarget(selectedTarget, target) || isSameTarget(hoveredTarget, target);
-      drawSingleShape(s, false, isHighlighted);
+      const selMatch = selectedTarget && selectedTarget.kind === 'shape' && selectedTarget.index === idx;
+      const hovMatch = hoveredTarget && hoveredTarget.kind === 'shape' && hoveredTarget.index === idx;
+      const isShapeHl = Boolean(
+        (selMatch && !selectedTarget.subPart) ||
+        (hovMatch && !hoveredTarget.subPart)
+      );
+      const isMidPriceHl = Boolean(
+        (selMatch && selectedTarget.subPart === 'midPrice') ||
+        (hovMatch && hoveredTarget.subPart === 'midPrice')
+      );
+      drawSingleShape(s, false, { shape: isShapeHl, midPrice: isMidPriceHl });
     });
 
     if (isDrawMode && pendingPoint && hoverPoint) {
@@ -1966,7 +2085,7 @@ function initApp() {
           color: getActiveColor(),
           lineWidth: getActiveLineWidth(),
           ratios: getRatios()
-        }, true, false);
+        }, true, {});
       }
     }
   }
@@ -1976,7 +2095,7 @@ function initApp() {
       const item = cloudLines[idx];
       if (!item) return;
       const target = { kind: 'line', index: idx };
-      const isHighlighted = isSameTarget(selectedTarget, target) || isSameTarget(hoveredTarget, target);
+      const isHighlighted = isSameShapeOrLine(selectedTarget, target) || isSameShapeOrLine(hoveredTarget, target);
       const baseWidth = Number(item.lineWidth) || 2;
       pl.applyOptions({
         price: item.price,
@@ -2023,7 +2142,9 @@ function initApp() {
       syncPriceLinesStyle();
     } else if (target.kind === 'shape') {
       const s = JSON.parse(JSON.stringify(origItem));
-      if (mode === 'label') {
+      if (mode === 'midPrice') {
+        s.midPricePos = { logical: pt.logical, time: pt.time, price: pt.price };
+      } else if (mode === 'label') {
         s.labelPos = { logical: pt.logical, time: pt.time, price: pt.price };
       } else if (mode === 'move') {
         if (s.p1) {
@@ -2037,6 +2158,10 @@ function initApp() {
         if (s.labelPos) {
           const nl3 = Number((s.labelPos.logical + dLogical).toFixed(3));
           s.labelPos = { ...s.labelPos, logical: nl3, time: logicalToTime(nl3), price: Number((s.labelPos.price + dPrice).toFixed(2)) };
+        }
+        if (s.midPricePos) {
+          const nl4 = Number((s.midPricePos.logical + dLogical).toFixed(3));
+          s.midPricePos = { ...s.midPricePos, logical: nl4, time: logicalToTime(nl4), price: Number((s.midPricePos.price + dPrice).toFixed(2)) };
         }
       } else if (mode === 'p1') {
         s.p1 = { logical: pt.logical, time: pt.time, price: pt.price };
@@ -2144,6 +2269,21 @@ function initApp() {
   async function deleteTarget(target) {
     if (!target) return;
     const docRef = getDrawDocRef(currentSymbol, currentInterval);
+
+    // 若選取的是純四方形 1/2 中線價格，僅移除 1/2 中線與價格，保留純四方形
+    if (target.kind === 'shape' && target.subPart === 'midPrice') {
+      const nextShapes = cloudShapes.map((s, i) => {
+        if (i !== target.index) return s;
+        const copy = { ...s, interval: currentInterval, showMidLine: false };
+        delete copy.midPricePos;
+        return copy;
+      });
+      selectedTarget = null;
+      hoveredTarget = null;
+      await docRef.set({ interval: currentInterval, shapes: nextShapes }, { merge: true });
+      return;
+    }
+
     if (target.kind === 'line') {
       const nextLines = cloudLines.filter((_, i) => i !== target.index);
       selectedTarget = null;
@@ -2168,11 +2308,15 @@ function initApp() {
     textBox: '註記框'
   };
 
-  function describeItem(kind, item) {
+  function describeItem(kind, item, subPart = null) {
     if (kind === 'line') {
       return `水平切線 @ ${item.price} (${item.lineWidth || 2}px)`;
     }
     const name = SHAPE_LABELS[item.type] || item.type;
+    if (item.type === 'box' && subPart === 'midPrice') {
+      const geo = getBoxMidGeometry(item);
+      return `純四方形 1/2 價格 @ ${geo?.displayPrice ?? '--'}`;
+    }
     if (item.type === 'vline') {
       const tStr = item.p1?.time ? fmtTime(item.p1.time) : `idx:${Math.round(item.p1?.logical || 0)}`;
       return `${name} (${tStr})`;
@@ -2192,27 +2336,37 @@ function initApp() {
   }
 
   function renderDrawingsList() {
-    const items = [
-      ...cloudLines.map((item, index) => ({ kind: 'line', index, item })),
-      ...cloudShapes.map((item, index) => ({ kind: 'shape', index, item }))
-    ];
+    const items = [];
+    cloudLines.forEach((item, index) => {
+      items.push({ kind: 'line', index, subPart: null, item });
+    });
+    cloudShapes.forEach((item, index) => {
+      items.push({ kind: 'shape', index, subPart: null, item });
+      if (item.type === 'box' && hasBoxMidLine(item)) {
+        items.push({ kind: 'shape', index, subPart: 'midPrice', item });
+      }
+    });
 
     if (!items.length) {
       drawingsListEl.innerHTML = `<div style="color:#9598a1; font-size:12px; padding:12px; text-align:center;">目前「${TF_NAMES[currentInterval] || currentInterval}」無任何雲端繪圖</div>`;
       return;
     }
 
-    drawingsListEl.innerHTML = items.map(({ kind, index, item }) => {
-      const isSel = selectedTarget && selectedTarget.kind === kind && selectedTarget.index === index;
-      const color = item.color || '#2962ff';
+    drawingsListEl.innerHTML = items.map(({ kind, index, subPart, item }) => {
+      const isSel = selectedTarget &&
+        selectedTarget.kind === kind &&
+        selectedTarget.index === index &&
+        (selectedTarget.subPart || null) === (subPart || null);
+      const color = subPart === 'midPrice' ? getBoxMidLineColor(item) : (item.color || '#2962ff');
+      const subAttr = subPart ? ` data-subpart="${subPart}"` : '';
       return `
-        <div class="draw-item ${isSel ? 'selected' : ''}" data-kind="${kind}" data-index="${index}">
+        <div class="draw-item ${isSel ? 'selected' : ''}" data-kind="${kind}" data-index="${index}"${subAttr}>
           <div class="draw-item-info">
-            <input type="checkbox" class="batch-chk" data-kind="${kind}" data-index="${index}" />
+            <input type="checkbox" class="batch-chk" data-kind="${kind}" data-index="${index}"${subAttr} />
             <span class="color-dot" style="background:${color}"></span>
-            <span title="${describeItem(kind, item)}">${describeItem(kind, item)}</span>
+            <span title="${describeItem(kind, item, subPart)}">${describeItem(kind, item, subPart)}</span>
           </div>
-          <button class="item-del-btn" data-kind="${kind}" data-index="${index}">刪除</button>
+          <button class="item-del-btn" data-kind="${kind}" data-index="${index}"${subAttr}>刪除</button>
         </div>
       `;
     }).join('');
@@ -2220,7 +2374,9 @@ function initApp() {
     drawingsListEl.querySelectorAll('.draw-item').forEach(row => {
       row.onclick = e => {
         if (e.target.classList.contains('batch-chk') || e.target.classList.contains('item-del-btn')) return;
-        setSelectedTarget({ kind: row.dataset.kind, index: Number(row.dataset.index) });
+        const t = { kind: row.dataset.kind, index: Number(row.dataset.index) };
+        if (row.dataset.subpart) t.subPart = row.dataset.subpart;
+        setSelectedTarget(t);
       };
       row.ondblclick = e => {
         if (e.target.classList.contains('batch-chk') || e.target.classList.contains('item-del-btn')) return;
@@ -2236,7 +2392,9 @@ function initApp() {
     drawingsListEl.querySelectorAll('.item-del-btn').forEach(btn => {
       btn.onclick = async e => {
         e.stopPropagation();
-        await deleteTarget({ kind: btn.dataset.kind, index: Number(btn.dataset.index) });
+        const t = { kind: btn.dataset.kind, index: Number(btn.dataset.index) };
+        if (btn.dataset.subpart) t.subPart = btn.dataset.subpart;
+        await deleteTarget(t);
       };
     });
   }
@@ -2245,9 +2403,18 @@ function initApp() {
     const checked = [...drawingsListEl.querySelectorAll('.batch-chk:checked')];
     if (!checked.length) return;
     const lineDelSet = new Set(checked.filter(c => c.dataset.kind === 'line').map(c => Number(c.dataset.index)));
-    const shapeDelSet = new Set(checked.filter(c => c.dataset.kind === 'shape').map(c => Number(c.dataset.index)));
+    const shapeDelSet = new Set(checked.filter(c => c.dataset.kind === 'shape' && !c.dataset.subpart).map(c => Number(c.dataset.index)));
+    const midDelSet = new Set(checked.filter(c => c.dataset.kind === 'shape' && c.dataset.subpart === 'midPrice').map(c => Number(c.dataset.index)));
+
     const nextLines = cloudLines.filter((_, i) => !lineDelSet.has(i));
-    const nextShapes = cloudShapes.filter((_, i) => !shapeDelSet.has(i));
+    const nextShapes = cloudShapes
+      .filter((_, i) => !shapeDelSet.has(i))
+      .map((s, i) => {
+        if (!midDelSet.has(i)) return s;
+        const copy = { ...s, interval: currentInterval, showMidLine: false };
+        delete copy.midPricePos;
+        return copy;
+      });
     selectedTarget = null;
     hoveredTarget = null;
     await getDrawDocRef(currentSymbol, currentInterval).set({
@@ -2450,7 +2617,7 @@ function initApp() {
         if (!isSameTarget(hit, hoveredTarget)) {
           hoveredTarget = hit;
           if (!hitInfo) chartContainer.style.cursor = '';
-          else if (hitInfo.mode === 'label') chartContainer.style.cursor = 'move';
+          else if (hitInfo.mode === 'label' || hitInfo.mode === 'midPrice') chartContainer.style.cursor = 'move';
           else if (hitInfo.mode === 'p1' || hitInfo.mode === 'p2') chartContainer.style.cursor = 'nwse-resize';
           else if (hitInfo.mode === 'top' || hitInfo.mode === 'bottom') chartContainer.style.cursor = 'ns-resize';
           else if (hitInfo.mode === 'left' || hitInfo.mode === 'right') chartContainer.style.cursor = 'ew-resize';
@@ -2574,7 +2741,7 @@ function initApp() {
     } else if (selectedTarget) {
       const item = selectedTarget.kind === 'line' ? cloudLines[selectedTarget.index] : cloudShapes[selectedTarget.index];
       statusBadge.style.color = '#ffeb3b';
-      statusBadge.textContent = item ? `🎯 [${tfLabel}] 已選取：${describeItem(selectedTarget.kind, item)}` : `☁️ ${currentName}`;
+      statusBadge.textContent = item ? `🎯 [${tfLabel}] 已選取：${describeItem(selectedTarget.kind, item, selectedTarget.subPart)}` : `☁️ ${currentName}`;
     } else {
       statusBadge.style.color = '#4caf50';
       const total = cloudLines.length + cloudShapes.length;
@@ -2898,6 +3065,9 @@ function initApp() {
         color,
         lineWidth
       };
+      if (tool === 'box') {
+        shape.showMidLine = true;
+      }
       if (tool === 'rect') {
         shape.ratios = getRatios();
       }
