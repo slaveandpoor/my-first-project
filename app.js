@@ -673,6 +673,7 @@ function initApp() {
   let hoveredTarget = null;
   let dragState = null;
   let suppressNextClick = false;
+  let lastTapInfo = { time: 0, target: null };
   let currentSymbol = symbolSelect.value, currentName = '台積電', currentInterval = intervalSelect.value;
   let unsub = null, liveTimer = null, favMap = {}, lastCandles = [], syncingCross = false, indicators = null;
   let subDataMap = new Map();
@@ -2403,6 +2404,84 @@ function initApp() {
       await docRef.set({ interval: currentInterval, lines: cloudLines, shapes: cloudShapes }, { merge: true });
     }
   });
+
+  // ===== 手機觸控選取、拖曳調整與雙擊編輯註記框 =====
+  chartContainer.addEventListener('touchstart', e => {
+    if (isDrawMode || isPaneResizing || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const rect = chartContainer.getBoundingClientRect();
+    const mx = t.clientX - rect.left;
+    const my = t.clientY - rect.top;
+    const hit = hitTestWithDragMode(mx, my);
+    if (!hit) return;
+
+    const startPt = pixelToPoint(mx, my);
+    if (!startPt) return;
+
+    mobileVerticalPanState = null;
+    setSelectedTarget(hit.target);
+
+    const origItem = hit.target.kind === 'line'
+      ? { ...cloudLines[hit.target.index] }
+      : JSON.parse(JSON.stringify(cloudShapes[hit.target.index]));
+
+    dragState = {
+      target: hit.target,
+      mode: hit.mode,
+      startPt,
+      origItem,
+      moved: false
+    };
+
+    [chart, volChart, subChart].forEach(c => c.applyOptions({ handleScroll: false, handleScale: false }));
+    e.preventDefault();
+  }, { passive: false });
+
+  chartContainer.addEventListener('touchmove', e => {
+    if (!dragState || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const rect = chartContainer.getBoundingClientRect();
+    const mx = t.clientX - rect.left;
+    const my = t.clientY - rect.top;
+    dragState.moved = true;
+    applyDragAtPixel(mx, my);
+    e.preventDefault();
+  }, { passive: false });
+
+  chartContainer.addEventListener('touchend', async e => {
+    if (!dragState) return;
+    const finishedDrag = dragState;
+    dragState = null;
+
+    [chart, volChart, subChart].forEach(c => c.applyOptions({ handleScroll: true, handleScale: true }));
+
+    if (finishedDrag.moved) {
+      suppressNextClick = true;
+      setTimeout(() => { suppressNextClick = false; }, 120);
+      renderDrawingsList();
+      updateStatusText();
+      const docRef = getDrawDocRef(currentSymbol, currentInterval);
+      await docRef.set({ interval: currentInterval, lines: cloudLines, shapes: cloudShapes }, { merge: true });
+      return;
+    }
+
+    const now = Date.now();
+    const sameAsPrevTap =
+      lastTapInfo.target &&
+      isSameTarget(lastTapInfo.target, finishedDrag.target) &&
+      now - lastTapInfo.time < 350;
+
+    lastTapInfo = { time: now, target: finishedDrag.target };
+
+    if (
+      sameAsPrevTap &&
+      finishedDrag.target.kind === 'shape' &&
+      cloudShapes[finishedDrag.target.index]?.type === 'textBox'
+    ) {
+      e.preventDefault();
+      openEditNoteModal(finishedDrag.target.index);
+    }
+  }, { passive: false });
 
   chartContainer.addEventListener('dblclick', e => {
     if (isDrawMode) return;
