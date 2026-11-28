@@ -79,6 +79,44 @@ function initApp() {
   const noteCancelBtn = document.getElementById('note-cancel-btn');
   const noteConfirmBtn = document.getElementById('note-confirm-btn');
 
+  // ===== K 棒顏色規則：收 > 開 紅、收 < 開 綠、收 = 開 白 =====
+  const COLOR_UP = '#ef5350';
+  const COLOR_DOWN = '#26a69a';
+  const COLOR_FLAT = '#ffffff';
+
+  function getCandleColor(bar) {
+    if (!bar) return COLOR_FLAT;
+    if (bar.close > bar.open) return COLOR_UP;
+    if (bar.close < bar.open) return COLOR_DOWN;
+    return COLOR_FLAT;
+  }
+
+  function getVolColor(bar) {
+    if (!bar) return 'rgba(255, 255, 255, 0.85)';
+    if (bar.close > bar.open) return 'rgba(239, 83, 80, 0.85)';
+    if (bar.close < bar.open) return 'rgba(38, 166, 154, 0.85)';
+    return 'rgba(255, 255, 255, 0.85)';
+  }
+
+  // ===== 日期格式化：yyyy/mm/dd =====
+  function formatYmd(timestampSec) {
+    const d = new Date(timestampSec * 1000);
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    return `${yyyy}/${mm}/${dd}`;
+  }
+
+  function formatAxisTick(time) {
+    if (typeof time === 'number') return formatYmd(time);
+    if (time && typeof time === 'object' && 'year' in time) {
+      const mm = String(time.month).padStart(2, '0');
+      const dd = String(time.day).padStart(2, '0');
+      return `${time.year}/${mm}/${dd}`;
+    }
+    return String(time ?? '');
+  }
+
   // ===== 週期順序與快捷鍵設定 =====
   const TF_ORDER = ['1mo', '1wk', '1d', '60m'];
   const TF_NAMES = {
@@ -509,6 +547,7 @@ function initApp() {
   let keyboardBarIndex = -1;
   let isPaneResizing = false;
   let customPaneHeights = null;
+  let activeSnapLabel = '';
 
   try {
     const cached = JSON.parse(localStorage.getItem(WL_LOCAL_KEY) || 'null');
@@ -666,10 +705,14 @@ function initApp() {
 
   const baseOpts = {
     autoSize: false,
+    localization: {
+      dateFormat: 'yyyy/MM/dd',
+      timeFormatter: t => fmtTime(t)
+    },
     layout: { background: { color: '#131722' }, textColor: '#d1d4dc', fontSize: isMobile() ? 10 : 12 },
     grid: { vertLines: { color: '#1e222d' }, horzLines: { color: '#1e222d' } },
     rightPriceScale: { borderColor: '#2a2e39', minimumWidth: getPriceScaleWidth() },
-    crosshair: { mode: 1 }
+    crosshair: { mode: 0 }
   };
   const chart = LightweightCharts.createChart(chartContainer, {
     ...baseOpts,
@@ -678,15 +721,15 @@ function initApp() {
       minimumWidth: getPriceScaleWidth(),
       scaleMargins: { top: 0.14, bottom: 0.08 }
     },
-    timeScale: { visible: false }
+    timeScale: { visible: false, tickMarkFormatter: formatAxisTick }
   });
   const volChart = LightweightCharts.createChart(volumeContainer, {
     ...baseOpts,
-    timeScale: { visible: false }
+    timeScale: { visible: false, tickMarkFormatter: formatAxisTick }
   });
   const subChart = LightweightCharts.createChart(subIndicatorContainer, {
     ...baseOpts,
-    timeScale: { borderColor: '#2a2e39', timeVisible: true }
+    timeScale: { borderColor: '#2a2e39', timeVisible: true, tickMarkFormatter: formatAxisTick }
   });
 
   function syncAllChartSizes() {
@@ -837,11 +880,14 @@ function initApp() {
   window.addEventListener('resize', applyResponsiveChartOpts);
 
   const candleSeries = chart.addCandlestickSeries({
-    upColor: '#26a69a',
-    downColor: '#ef5350',
-    borderVisible: false,
-    wickUpColor: '#26a69a',
-    wickDownColor: '#ef5350',
+    upColor: COLOR_UP,
+    downColor: COLOR_DOWN,
+    borderUpColor: COLOR_UP,
+    borderDownColor: COLOR_DOWN,
+    borderColor: COLOR_FLAT,
+    wickUpColor: COLOR_UP,
+    wickDownColor: COLOR_DOWN,
+    wickColor: COLOR_FLAT,
     lastValueVisible: false
   });
 
@@ -932,6 +978,69 @@ function initApp() {
     });
   });
 
+  // ===== 游標吸附開高低收輔助 =====
+  function resolveSnappedPoint(point, time) {
+    if (!point || !lastCandles.length) return null;
+    const ts = chart.timeScale();
+    let idx = -1;
+    if (time != null) {
+      idx = lastCandles.findIndex(c => c.time === time);
+    }
+    if (idx === -1 && point.x != null) {
+      const log = ts.coordinateToLogical(point.x);
+      if (log !== null) {
+        idx = Math.max(0, Math.min(lastCandles.length - 1, Math.round(log)));
+      }
+    }
+
+    const rawPrice = candleSeries.coordinateToPrice(point.y);
+    if (rawPrice === null) return null;
+
+    let snappedPrice = Number(rawPrice.toFixed(2));
+    let snapLabel = '';
+
+    if (idx >= 0 && idx < lastCandles.length) {
+      const bar = lastCandles[idx];
+      const candidates = [
+        { key: '開盤', val: bar.open },
+        { key: '最高', val: bar.high },
+        { key: '最低', val: bar.low },
+        { key: '收盤', val: bar.close }
+      ];
+      const snapPxTol = isMobile() ? 16 : 12;
+      let best = null;
+      let bestDist = Infinity;
+
+      candidates.forEach(cand => {
+        const cy = candleSeries.priceToCoordinate(cand.val);
+        if (cy !== null) {
+          const dist = Math.abs(point.y - cy);
+          if (dist <= snapPxTol && dist < bestDist) {
+            bestDist = dist;
+            best = cand;
+          }
+        }
+      });
+
+      if (best) {
+        snappedPrice = Number(Number(best.val).toFixed(2));
+        snapLabel = best.key;
+      }
+    }
+
+    const logical = idx >= 0
+      ? idx
+      : (ts.coordinateToLogical(point.x) ?? (lastCandles.length - 1));
+    const resolvedTime = idx >= 0 ? lastCandles[idx].time : (time ?? lastCandles.at(-1)?.time ?? null);
+
+    return {
+      logical: Number(Number(logical).toFixed(3)),
+      time: resolvedTime,
+      price: snappedPrice,
+      snapLabel
+    };
+  }
+
   function calcCandleMetrics(bar) {
     const o = Number(bar.open);
     const h = Number(bar.high);
@@ -1018,7 +1127,7 @@ function initApp() {
     if (!isMonth && !isWeek && !isMacdPeriod) {
       subIndicatorContainer.style.display = 'none';
       resizerVolSub.style.display = 'none';
-      volChart.applyOptions({ timeScale: { visible: true, borderColor: '#2a2e39', timeVisible: true } });
+      volChart.applyOptions({ timeScale: { visible: true, borderColor: '#2a2e39', timeVisible: true, tickMarkFormatter: formatAxisTick } });
       syncAllChartSizes();
       return;
     }
@@ -1026,7 +1135,7 @@ function initApp() {
     subIndicatorContainer.style.display = 'block';
     resizerVolSub.style.display = 'block';
     volChart.applyOptions({ timeScale: { visible: false } });
-    subChart.applyOptions({ timeScale: { visible: true, borderColor: '#2a2e39', timeVisible: true } });
+    subChart.applyOptions({ timeScale: { visible: true, borderColor: '#2a2e39', timeVisible: true, tickMarkFormatter: formatAxisTick } });
     syncAllChartSizes();
 
     if (!candles.length) {
@@ -1176,6 +1285,7 @@ function initApp() {
     }
     syncingCross = false;
 
+    activeSnapLabel = '收盤';
     updateLegends(bar);
     updateSubLegend(bar.time);
     if (isDrawMode && pendingPoint) {
@@ -1663,7 +1773,7 @@ function initApp() {
       const hy = candleSeries.priceToCoordinate(maxBar.high);
       if (hx !== null && hy !== null) {
         const clampedX = Math.max(45, Math.min(plotW - 45, hx));
-        drawTag(`▲ ${maxBar.high}`, clampedX, Math.max(14, hy - 12), '#ef5350', 'center');
+        drawTag(`▲ ${maxBar.high}`, clampedX, Math.max(14, hy - 12), COLOR_UP, 'center');
       }
     }
 
@@ -1672,7 +1782,7 @@ function initApp() {
       const ly = candleSeries.priceToCoordinate(minBar.low);
       if (lx !== null && ly !== null) {
         const clampedX = Math.max(45, Math.min(plotW - 45, lx));
-        drawTag(`▼ ${minBar.low}`, clampedX, Math.min(plotH - 12, ly + 12), '#26a69a', 'center');
+        drawTag(`▼ ${minBar.low}`, clampedX, Math.min(plotH - 12, ly + 12), COLOR_DOWN, 'center');
       }
     }
 
@@ -1681,7 +1791,7 @@ function initApp() {
     const cx = ts.logicalToCoordinate(lastIdx);
     const cy = candleSeries.priceToCoordinate(lastBar.close);
     if (cx !== null && cy !== null) {
-      const clr = lastBar.close >= lastBar.open ? '#26a69a' : '#ef5350';
+      const clr = getCandleColor(lastBar);
       drawCtx.beginPath();
       drawCtx.arc(cx, cy, 4, 0, Math.PI * 2);
       drawCtx.fillStyle = clr;
@@ -2026,9 +2136,10 @@ function initApp() {
 
   const fmtTime = t => {
     const d = new Date(t * 1000);
+    const ymd = formatYmd(t);
     return currentInterval === '60m'
-      ? `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:00`
-      : `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
+      ? `${ymd} ${String(d.getHours()).padStart(2, '0')}:00`
+      : ymd;
   };
 
   const fmtVol = v => (currentSymbol.endsWith('.TW') || currentSymbol.endsWith('.TWO'))
@@ -2086,7 +2197,7 @@ function initApp() {
 
   function updateLegends(bar) {
     if (!bar) return;
-    const clr = bar.close >= bar.open ? '#26a69a' : '#ef5350';
+    const clr = getCandleColor(bar);
     const ind = indicators?.byTime?.get(bar.time);
     const m = calcCandleMetrics(bar);
 
@@ -2110,8 +2221,12 @@ function initApp() {
       `<span style="color:#ce93d8">高低差%:${m.rangePct}</span>  ` +
       `<span style="color:#a5d6a7">上下影線比:${m.upperLowerShadowRatio}</span>`;
 
+    const snapBadge = activeSnapLabel
+      ? `  <span style="background:rgba(255,235,59,0.16);color:#ffeb3b;padding:1px 5px;border-radius:3px;">[鎖定:${activeSnapLabel}]</span>`
+      : '';
+
     ohlcLegend.innerHTML =
-      `<strong style="color:#fff">${currentName} (${currentSymbol}) [${TF_NAMES[currentInterval] || currentInterval}]</strong>  時間: ${fmtTime(bar.time)}  ` +
+      `<strong style="color:#fff">${currentName} (${currentSymbol}) [${TF_NAMES[currentInterval] || currentInterval}]</strong>  時間: ${fmtTime(bar.time)}${snapBadge}  ` +
       `開:<span style="color:${clr}">${bar.open}</span>  高:<span style="color:${clr}">${bar.high}</span>  ` +
       `低:<span style="color:${clr}">${bar.low}</span>  收:<span style="color:${clr}">${bar.close}</span>` +
       metricsHtml + maHtml + bbHtml;
@@ -2130,12 +2245,20 @@ function initApp() {
   function renderAllSeries(candles, fitView = false) {
     indicators = window.MarketAPI.computeIndicators(candles);
 
-    candleSeries.setData(candles);
+    candleSeries.setData(candles.map(d => {
+      const clr = getCandleColor(d);
+      return {
+        ...d,
+        color: clr,
+        borderColor: clr,
+        wickColor: clr
+      };
+    }));
     deductSeries.setData(candles.map(d => ({ time: d.time, value: 0 })));
     volumeSeries.setData(candles.map(d => ({
       time: d.time,
       value: d.volume,
-      color: d.close >= d.open ? '#26a69a' : '#ef5350'
+      color: getVolColor(d)
     })));
 
     MA_CONFIG.forEach(cfg => maLineSeries[cfg.period].setData(indicators.maSeries[cfg.period]));
@@ -2149,6 +2272,7 @@ function initApp() {
 
     if (candles.length) {
       keyboardBarIndex = candles.length - 1;
+      activeSnapLabel = '';
       updateLegends(candles.at(-1));
       updateSubLegend(candles.at(-1).time);
     }
@@ -2168,9 +2292,13 @@ function initApp() {
       const idx = lastCandles.findIndex(c => c.time === p.time);
       if (idx !== -1) keyboardBarIndex = idx;
     }
+
+    const snapped = p.point ? resolveSnappedPoint(p.point, p.time) : null;
+    activeSnapLabel = snapped?.snapLabel || '';
+
     if (p.point && !dragState) {
-      if (isDrawMode && pendingPoint) {
-        hoverPoint = pixelToPoint(p.point.x, p.point.y);
+      if (isDrawMode && pendingPoint && snapped) {
+        hoverPoint = { logical: snapped.logical, time: snapped.time, price: snapped.price };
         renderDrawings();
       } else if (!isDrawMode) {
         const hitInfo = hitTestWithDragMode(p.point.x, p.point.y);
@@ -2192,6 +2320,9 @@ function initApp() {
     syncingCross = true;
     const bar = p.time ? lastCandles.find(c => c.time === p.time) : null;
     if (bar) {
+      if (snapped?.snapLabel && p.point) {
+        chart.setCrosshairPosition(snapped.price, bar.time, candleSeries);
+      }
       updateLegends(bar);
       updateSubLegend(bar.time);
       volChart.setCrosshairPosition(bar.volume, p.time, volumeSeries);
@@ -2201,6 +2332,7 @@ function initApp() {
         subChart.setCrosshairPosition(subInfo ? subInfo.anchor : 0, p.time, anchorSeries);
       }
     } else {
+      activeSnapLabel = '';
       volChart.clearCrosshairPosition();
       subChart.clearCrosshairPosition();
       if (lastCandles.length) {
@@ -2220,6 +2352,7 @@ function initApp() {
     syncingCross = true;
     const bar = p.time ? lastCandles.find(c => c.time === p.time) : null;
     if (bar) {
+      activeSnapLabel = '';
       updateLegends(bar);
       updateSubLegend(bar.time);
       chart.setCrosshairPosition(bar.close, p.time, candleSeries);
@@ -2242,6 +2375,7 @@ function initApp() {
     syncingCross = true;
     const bar = p.time ? lastCandles.find(c => c.time === p.time) : null;
     if (bar) {
+      activeSnapLabel = '';
       updateLegends(bar);
       updateSubLegend(bar.time);
       chart.setCrosshairPosition(bar.close, p.time, candleSeries);
@@ -2548,17 +2682,18 @@ function initApp() {
     const color = getActiveColor();
     const lineWidth = getActiveLineWidth();
     const docRef = getDrawDocRef(currentSymbol, currentInterval);
+    const snapped = resolveSnappedPoint(p.point, p.time);
 
     if (tool === 'hline') {
-      const price = candleSeries.coordinateToPrice(p.point.y);
-      if (price !== null) {
+      const price = snapped ? snapped.price : candleSeries.coordinateToPrice(p.point.y);
+      if (price !== null && price !== undefined) {
         isDrawMode = false;
         drawBtn.classList.remove('active');
         await docRef.set({
           interval: currentInterval,
           lines: firebase.firestore.FieldValue.arrayUnion({
             interval: currentInterval,
-            price: Number(price.toFixed(2)),
+            price: Number(Number(price).toFixed(2)),
             color,
             lineWidth
           })
@@ -2568,7 +2703,9 @@ function initApp() {
       return;
     }
 
-    const pt = pixelToPoint(p.point.x, p.point.y);
+    const pt = snapped
+      ? { logical: snapped.logical, time: snapped.time, price: snapped.price }
+      : pixelToPoint(p.point.x, p.point.y);
     if (!pt) return;
 
     if (tool === 'vline') {
