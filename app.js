@@ -1749,6 +1749,7 @@ function initApp() {
         const right = Math.max(p1.x, p2.x);
         const top = Math.min(p1.y, p2.y);
         const bottom = Math.max(p1.y, p2.y);
+        const midY = (top + bottom) / 2;
 
         drawCtx.fillStyle = color + (isHighlighted ? '2e' : '16');
         drawCtx.fillRect(left, top, right - left, bottom - top);
@@ -1756,10 +1757,18 @@ function initApp() {
 
         drawCtx.setLineDash([]);
         drawCtx.shadowBlur = 0;
-        if (isHighlighted) {
-          drawHandle(p1, color);
-          drawHandle(p2, color);
-        }
+        const dotR = isHighlighted ? 4.8 : Math.max(3.5, baseWidth + 1.5);
+        [{ x: left, y: midY }, { x: right, y: midY }].forEach(pt => {
+          drawCtx.beginPath();
+          drawCtx.arc(pt.x, pt.y, dotR, 0, Math.PI * 2);
+          drawCtx.fillStyle = isHighlighted ? '#ffffff' : color;
+          drawCtx.fill();
+          if (isHighlighted) {
+            drawCtx.strokeStyle = color;
+            drawCtx.lineWidth = 2;
+            drawCtx.stroke();
+          }
+        });
       }
     } else if (shape.type === 'rect') {
       const p1 = pointToPixel(shape.p1);
