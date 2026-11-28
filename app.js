@@ -105,6 +105,55 @@ function initApp() {
     document.body.appendChild(resetViewBtn);
   }
 
+  // ===== 手機上下檔快捷切換按鈕 =====
+  let mobileCycleBar = document.getElementById('mobile-cycle-bar');
+  let prevStockBtn = document.getElementById('mobile-prev-stock-btn');
+  let nextStockBtn = document.getElementById('mobile-next-stock-btn');
+  if (!mobileCycleBar) {
+    mobileCycleBar = document.createElement('div');
+    mobileCycleBar.id = 'mobile-cycle-bar';
+    Object.assign(mobileCycleBar.style, {
+      position: 'fixed',
+      right: '66px',
+      bottom: '68px',
+      zIndex: '36',
+      display: 'none',
+      gap: '6px',
+      alignItems: 'center'
+    });
+
+    const cycleBtnStyle = {
+      background: 'rgba(26, 31, 46, 0.94)',
+      color: '#e0e3eb',
+      border: '1px solid #3c455c',
+      borderRadius: '6px',
+      padding: '6px 10px',
+      fontSize: '12px',
+      fontWeight: '700',
+      cursor: 'pointer',
+      boxShadow: '0 2px 8px rgba(0,0,0,0.4)',
+      lineHeight: '1.2',
+      touchAction: 'manipulation'
+    };
+
+    prevStockBtn = document.createElement('button');
+    prevStockBtn.id = 'mobile-prev-stock-btn';
+    prevStockBtn.type = 'button';
+    prevStockBtn.textContent = '↑ 上一檔';
+    prevStockBtn.title = '上一檔股票或指數';
+    Object.assign(prevStockBtn.style, cycleBtnStyle);
+
+    nextStockBtn = document.createElement('button');
+    nextStockBtn.id = 'mobile-next-stock-btn';
+    nextStockBtn.type = 'button';
+    nextStockBtn.textContent = '↓ 下一檔';
+    nextStockBtn.title = '下一檔股票或指數';
+    Object.assign(nextStockBtn.style, cycleBtnStyle);
+
+    mobileCycleBar.append(prevStockBtn, nextStockBtn);
+    document.body.appendChild(mobileCycleBar);
+  }
+
   // ===== K 棒顏色規則：收 > 開 紅、收 < 開 綠、收 = 開 白 =====
   const COLOR_UP = '#ef5350';
   const COLOR_DOWN = '#26a69a';
@@ -327,6 +376,21 @@ function initApp() {
     statusBadge.style.color = '#90caf9';
     statusBadge.textContent = `${dirLabel} [${nextIdx + 1}/${cycleList.length}] ${nextItem.label} (${TF_NAMES[currentInterval] || currentInterval})`;
     switchSymbol(nextItem.symbol);
+  }
+
+  if (prevStockBtn) {
+    prevStockBtn.onclick = e => {
+      e.preventDefault();
+      e.stopPropagation();
+      cycleWatchlistSymbol(-1);
+    };
+  }
+  if (nextStockBtn) {
+    nextStockBtn.onclick = e => {
+      e.preventDefault();
+      e.stopPropagation();
+      cycleWatchlistSymbol(1);
+    };
   }
 
   function findWatchlistItem(symbol) {
@@ -627,6 +691,11 @@ function initApp() {
 
   const isMobile = () => window.innerWidth <= 768;
   const getPriceScaleWidth = () => (isMobile() ? 58 : 80);
+
+  function syncMobileCycleControls() {
+    if (!mobileCycleBar) return;
+    mobileCycleBar.style.display = isMobile() ? 'flex' : 'none';
+  }
 
   function getActiveLineWidth() {
     const w = Number(lineWidthSelect?.value);
@@ -1091,6 +1160,7 @@ function initApp() {
   function applyResponsiveChartOpts() {
     const mw = getPriceScaleWidth();
     const fs = isMobile() ? 10 : 12;
+    syncMobileCycleControls();
     [chart, volChart, subChart].forEach(c => {
       c.applyOptions({
         layout: { fontSize: fs },
@@ -1100,6 +1170,7 @@ function initApp() {
     syncAllChartSizes();
   }
   window.addEventListener('resize', applyResponsiveChartOpts);
+  syncMobileCycleControls();
 
   const candleSeries = chart.addCandlestickSeries({
     upColor: COLOR_UP,
