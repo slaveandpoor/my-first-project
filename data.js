@@ -40,6 +40,15 @@ window.MarketAPI = {
     return Array.from(dedupByTime.values()).sort((a, b) => a.time - b.time);
   },
 
+  isDownsampledWeekly(candles) {
+    if (!Array.isArray(candles) || candles.length < 30) return false;
+    // 檢查前 20 根週K的平均間隔，若超過 14 天代表 Yahoo 因 range 過長自動壓縮成月線
+    const sampleCount = Math.min(20, candles.length - 1);
+    const spanSec = candles[sampleCount].time - candles[0].time;
+    const avgDays = spanSec / sampleCount / 86400;
+    return avgDays > 14;
+  },
+
   async lookupSymbolName(rawSym, selectEl, favMap) {
     const cleanRaw = String(rawSym || '').trim().toUpperCase();
     if (!cleanRaw) return '';
@@ -125,12 +134,20 @@ window.MarketAPI = {
   },
 
   async queryYahoo(sym, intv, customRange = null) {
-    const rangeMap = { '60m': '2y', '1d': '2y', '1wk': 'max', '1mo': 'max' };
+    // 1wk 改用 5y（約 260 根純週K），避免 Yahoo 在 max/10y 時對歷史區段降採樣成月K
+    const rangeMap = { '60m': '2y', '1d': '2y', '1wk': '5y', '1mo': 'max' };
     const range = customRange || rangeMap[intv] || '2y';
     const yUrl = 'https://' + 'query1.finance.yahoo' + `.com/v8/finance/chart/${encodeURIComponent(sym)}?interval=${intv}&range=${range}`;
     try {
       const res = await fetch(this.worker + encodeURIComponent(yUrl));
-      if (res.ok) return this.parseYahoo(await res.text(), intv);
+      if (res.ok) {
+        const parsed = this.parseYahoo(await res.text(), intv);
+        // 若該標的在預設 range 下前段仍被 Yahoo 壓縮成月線，自動改抓 2y 純週線
+        if (intv === '1wk' && !customRange && this.isDownsampledWeekly(parsed)) {
+          return await this.queryYahoo(sym, intv, '2y');
+        }
+        return parsed;
+      }
     } catch (e) {}
     return null;
   },
