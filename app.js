@@ -1501,7 +1501,7 @@ function initApp() {
           if (p1 && Math.hypot(mx - p1.x, my - p1.y) <= handleTol) return { target: selectedTarget, mode: 'p1' };
           if (p2 && Math.hypot(mx - p2.x, my - p2.y) <= handleTol) return { target: selectedTarget, mode: 'p2' };
         }
-        if (s.type === 'rect' || s.type === 'textBox') {
+        if (s.type === 'rect' || s.type === 'box' || s.type === 'textBox') {
           const p1 = pointToPixel(s.p1), p2 = pointToPixel(s.p2);
           if (p1 && Math.hypot(mx - p1.x, my - p1.y) <= handleTol) return { target: selectedTarget, mode: 'p1' };
           if (p2 && Math.hypot(mx - p2.x, my - p2.y) <= handleTol) return { target: selectedTarget, mode: 'p2' };
@@ -1554,7 +1554,7 @@ function initApp() {
           const norm = ((mx - cx) ** 2) / (rx ** 2) + ((my - cy) ** 2) / (ry ** 2);
           if (norm <= 1.25) return { target: { kind: 'shape', index: i }, mode: 'move' };
         }
-      } else if (s.type === 'rect' || s.type === 'textBox') {
+      } else if (s.type === 'rect' || s.type === 'box' || s.type === 'textBox') {
         const p1 = pointToPixel(s.p1), p2 = pointToPixel(s.p2);
         if (p1 && p2) {
           const left = Math.min(p1.x, p2.x), right = Math.max(p1.x, p2.x);
@@ -1735,6 +1735,26 @@ function initApp() {
         drawCtx.fillStyle = color + (isHighlighted ? '38' : '22');
         drawCtx.fill();
         drawCtx.stroke();
+        drawCtx.shadowBlur = 0;
+        if (isHighlighted) {
+          drawHandle(p1, color);
+          drawHandle(p2, color);
+        }
+      }
+    } else if (shape.type === 'box') {
+      const p1 = pointToPixel(shape.p1);
+      const p2 = pointToPixel(shape.p2);
+      if (p1 && p2) {
+        const left = Math.min(p1.x, p2.x);
+        const right = Math.max(p1.x, p2.x);
+        const top = Math.min(p1.y, p2.y);
+        const bottom = Math.max(p1.y, p2.y);
+
+        drawCtx.fillStyle = color + (isHighlighted ? '2e' : '16');
+        drawCtx.fillRect(left, top, right - left, bottom - top);
+        drawCtx.strokeRect(left, top, right - left, bottom - top);
+
+        drawCtx.setLineDash([]);
         drawCtx.shadowBlur = 0;
         if (isHighlighted) {
           drawHandle(p1, color);
@@ -2133,6 +2153,7 @@ function initApp() {
     trend: '兩點切線',
     ray: '兩點雙向延長切線',
     ellipse: '橢圓形',
+    box: '純四方形',
     rect: '四方形(倍數)',
     measure: '起終點量測',
     textBox: '註記框'
@@ -2146,6 +2167,9 @@ function initApp() {
     if (item.type === 'vline') {
       const tStr = item.p1?.time ? fmtTime(item.p1.time) : `idx:${Math.round(item.p1?.logical || 0)}`;
       return `${name} (${tStr})`;
+    }
+    if (item.type === 'box') {
+      return `${name} (${item.lineWidth || 2}px)`;
     }
     if (item.type === 'measure') {
       const st = calcStartToTargetStats(item.p1, item.p2);
@@ -2535,7 +2559,7 @@ function initApp() {
   function updateStatusText() {
     const tfLabel = TF_NAMES[currentInterval] || currentInterval;
     if (isDrawMode) {
-      const toolName = drawToolSelect.options[drawToolSelect.selectedIndex].text;
+      const toolName = drawToolSelect.options[drawToolSelect.selectedIndex]?.text || SHAPE_LABELS[drawToolSelect.value] || drawToolSelect.value;
       statusBadge.style.color = '#ffeb3b';
       statusBadge.textContent = pendingPoint ? `🟢 [${tfLabel}] ${toolName}：點目標點` : `🟢 [${tfLabel}] ${toolName}：點起始點`;
     } else if (selectedTarget) {
