@@ -31,7 +31,7 @@ window.MarketAPI = {
     for (const sym of candidates) {
       if (sym.endsWith('.TW') || sym.endsWith('.TWO')) {
         try {
-          const twUrl = `https://tw.stock.yahoo.com/quote/${encodeURIComponent(sym)}`;
+          const twUrl = `https://yahoo.com{encodeURIComponent(sym)}`;
           const res = await fetch(this.worker + encodeURIComponent(twUrl));
           if (res.ok) {
             const html = await res.text();
@@ -50,7 +50,7 @@ window.MarketAPI = {
 
     for (const sym of candidates) {
       try {
-        const sUrl = 'https://' + 'query1.finance.yahoo' + `.com/v1/finance/search?q=${encodeURIComponent(sym)}&lang=zh-Hant-TW®ion=TW"esCount=1`;
+        const sUrl = 'https://' + 'query1.finance.yahoo' + `.com/v1/finance/search?q=${encodeURIComponent(sym)}&lang=zh-Hant-TW&region=TW&quotesCount=1`;
         const res = await fetch(this.worker + encodeURIComponent(sUrl));
         const q = (await res.json()).quotes?.at(0);
         const foundName = q?.shortname || q?.longname;
@@ -85,13 +85,32 @@ window.MarketAPI = {
   },
 
   async queryYahoo(sym, intv, customRange = null) {
-    const rangeMap = { '60m': '2y', '1d': '2y', '1wk': 'max', '1mo': 'max' };
-    const range = customRange || rangeMap[intv] || '2y';
-    const yUrl = 'https://' + 'query1.finance.yahoo' + `.com/v8/finance/chart/${encodeURIComponent(sym)}?interval=${intv}&range=${range}`;
-    try {
-      const res = await fetch(this.worker + encodeURIComponent(yUrl));
-      if (res.ok) return this.parseYahoo(await res.text());
-    } catch (e) {}
+    const queryList = [];
+
+    if (customRange) {
+      queryList.push(`interval=${intv}&range=${customRange}`);
+    } else if (intv === '1wk') {
+      // 避免 Yahoo Finance 在 interval=1wk 搭配 range=max 時將歷史資料自動降頻為月線
+      const nowSec = Math.floor(Date.now() / 1000);
+      const fifteenYearsAgoSec = nowSec - 15 * 365 * 24 * 60 * 60;
+      queryList.push(`interval=1wk&period1=${fifteenYearsAgoSec}&period2=${nowSec}`);
+      queryList.push(`interval=1wk&range=10y`);
+    } else {
+      const rangeMap = { '60m': '2y', '1d': '2y', '1mo': 'max' };
+      const range = rangeMap[intv] || '2y';
+      queryList.push(`interval=${intv}&range=${range}`);
+    }
+
+    for (const params of queryList) {
+      const yUrl = 'https://' + 'query1.finance.yahoo' + `.com/v8/finance/chart/${encodeURIComponent(sym)}?${params}`;
+      try {
+        const res = await fetch(this.worker + encodeURIComponent(yUrl));
+        if (res.ok) {
+          const parsed = this.parseYahoo(await res.text());
+          if (parsed && parsed.length) return parsed;
+        }
+      } catch (e) {}
+    }
     return null;
   },
 
@@ -114,7 +133,7 @@ window.MarketAPI = {
     }
 
     const candidates = /^[0-9]{4,6}[A-Z]?$/.test(rawSym) ? [`${rawSym}.TW`, `${rawSym}.TWO`] : [rawSym];
-    const quickRange = isIncremental ? (intv === '60m' ? '5d' : (intv === '1d' ? '1mo' : '6mo')) : null;
+    const quickRange = isIncremental ? (intv === '60m' ? '5d' : '1mo') : null;
 
     for (const cSym of candidates) {
       const data = await this.queryYahoo(cSym, intv, quickRange);
@@ -124,15 +143,15 @@ window.MarketAPI = {
   },
 
   computeIndicators(candles) {
-    const maPeriods = [3, 6, 18, 60, 120, 240];
-    const volPeriods = [5, 10];
+    const maPeriods =;
+    const volPeriods =;
     const maSeries = Object.fromEntries(maPeriods.map(p => [p, []]));
     const volMaSeries = Object.fromEntries(volPeriods.map(p => [p, []]));
     const bbUpper = [], bbMid = [], bbLower = [];
     const byTime = new Map();
 
-    const prefixClose = [0];
-    const prefixVol = [0];
+    const prefixClose =;
+    const prefixVol =;
     for (let i = 0; i < candles.length; i++) {
       prefixClose.push(prefixClose[i] + candles[i].close);
       prefixVol.push(prefixVol[i] + (candles[i].volume || 0));
