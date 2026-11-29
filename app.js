@@ -672,6 +672,8 @@ function initApp() {
   let selectedTarget = null;
   let hoveredTarget = null;
   let dragState = null;
+  let mobileArmedTarget = null;
+  let mobileLastArmTap = { time: 0, key: '' };
   let suppressNextClick = false;
   let lastTapInfo = { time: 0, target: null };
   let currentSymbol = symbolSelect.value, currentName = '台積電', currentInterval = intervalSelect.value;
@@ -1012,7 +1014,7 @@ function initApp() {
       const mx = t.clientX - rect.left;
       const my = t.clientY - rect.top;
       const hit = hitTestWithDragMode(mx, my);
-      if (hit) return;
+      if (hit && isTargetUnlockedForMobile(hit.target)) return;
 
       mobileVerticalPanState = {
         startY: t.clientY,
@@ -1808,6 +1810,16 @@ function initApp() {
     return null;
   }
 
+  function getTargetKey(target) {
+    if (!target) return '';
+    return `${target.kind}:${target.index}:${target.subPart || ''}`;
+  }
+
+  function isTargetUnlockedForMobile(target) {
+    if (!isMobile()) return true;
+    return Boolean(target && mobileArmedTarget && getTargetKey(target) === getTargetKey(mobileArmedTarget));
+  }
+
   function isSameTarget(a, b) {
     if (!a || !b || a.kind !== b.kind || a.index !== b.index) return false;
     return (a.subPart || null) === (b.subPart || null);
@@ -2405,7 +2417,7 @@ function initApp() {
     }
   });
 
-  // ===== 手機觸控選取、拖曳調整與雙擊編輯註記框 =====
+  // ===== 手機觸控：連點兩次解鎖選擇、移動或改變形狀 =====
   chartContainer.addEventListener('touchstart', e => {
     if (isDrawMode || isPaneResizing || e.touches.length !== 1) return;
     const t = e.touches[0];
@@ -2413,7 +2425,31 @@ function initApp() {
     const mx = t.clientX - rect.left;
     const my = t.clientY - rect.top;
     const hit = hitTestWithDragMode(mx, my);
-    if (!hit) return;
+
+    if (!hit) {
+      if (isMobile() && mobileArmedTarget) {
+        mobileArmedTarget = null;
+        mobileLastArmTap = { time: 0, key: '' };
+        setSelectedTarget(null);
+      }
+      return;
+    }
+
+    if (isMobile() && !isTargetUnlockedForMobile(hit.target)) {
+      const now = Date.now();
+      const hitKey = getTargetKey(hit.target);
+      const isSecondTap = mobileLastArmTap.key === hitKey && (now - mobileLastArmTap.time) <= 450;
+
+      if (!isSecondTap) {
+        mobileLastArmTap = { time: now, key: hitKey };
+        mobileVerticalPanState = null;
+        return;
+      }
+
+      mobileArmedTarget = { ...hit.target };
+      mobileLastArmTap = { time: 0, key: '' };
+      setSelectedTarget(hit.target);
+    }
 
     const startPt = pixelToPoint(mx, my);
     if (!startPt) return;
@@ -2513,6 +2549,7 @@ function initApp() {
       });
       selectedTarget = null;
       hoveredTarget = null;
+      mobileArmedTarget = null;
       await docRef.set({ interval: currentInterval, shapes: nextShapes }, { merge: true });
       return;
     }
@@ -2521,11 +2558,13 @@ function initApp() {
       const nextLines = cloudLines.filter((_, i) => i !== target.index);
       selectedTarget = null;
       hoveredTarget = null;
+      mobileArmedTarget = null;
       await docRef.set({ interval: currentInterval, lines: nextLines }, { merge: true });
     } else if (target.kind === 'shape') {
       const nextShapes = cloudShapes.filter((_, i) => i !== target.index);
       selectedTarget = null;
       hoveredTarget = null;
+      mobileArmedTarget = null;
       await docRef.set({ interval: currentInterval, shapes: nextShapes }, { merge: true });
     }
   }
@@ -2609,6 +2648,7 @@ function initApp() {
         if (e.target.classList.contains('batch-chk') || e.target.classList.contains('item-del-btn')) return;
         const t = { kind: row.dataset.kind, index: Number(row.dataset.index) };
         if (row.dataset.subpart) t.subPart = row.dataset.subpart;
+        if (isMobile()) mobileArmedTarget = { ...t };
         setSelectedTarget(t);
       };
       row.ondblclick = e => {
@@ -2616,6 +2656,7 @@ function initApp() {
         const kind = row.dataset.kind;
         const idx = Number(row.dataset.index);
         if (kind === 'shape' && cloudShapes[idx]?.type === 'textBox') {
+          if (isMobile()) mobileArmedTarget = { kind, index: idx };
           setSelectedTarget({ kind, index: idx });
           openEditNoteModal(idx);
         }
@@ -2650,6 +2691,7 @@ function initApp() {
       });
     selectedTarget = null;
     hoveredTarget = null;
+    mobileArmedTarget = null;
     await getDrawDocRef(currentSymbol, currentInterval).set({
       interval: currentInterval,
       lines: nextLines,
@@ -2989,6 +3031,7 @@ function initApp() {
     cloudShapes = [];
     selectedTarget = null;
     hoveredTarget = null;
+    mobileArmedTarget = null;
     deleteSelectedBtn.disabled = true;
     renderDrawings();
     renderDrawingsList();
@@ -3012,6 +3055,10 @@ function initApp() {
       if (selectedTarget) {
         const list = selectedTarget.kind === 'line' ? cloudLines : cloudShapes;
         if (!list[selectedTarget.index]) selectedTarget = null;
+      }
+      if (mobileArmedTarget) {
+        const list = mobileArmedTarget.kind === 'line' ? cloudLines : cloudShapes;
+        if (!list[mobileArmedTarget.index]) mobileArmedTarget = null;
       }
       deleteSelectedBtn.disabled = !selectedTarget;
 
@@ -3062,6 +3109,7 @@ function initApp() {
     hoverPoint = null;
     selectedTarget = null;
     hoveredTarget = null;
+    mobileArmedTarget = null;
     dragState = null;
     deleteSelectedBtn.disabled = true;
     drawBtn.classList.remove('active');
@@ -3127,6 +3175,7 @@ function initApp() {
     isDrawMode = !isDrawMode;
     pendingPoint = null;
     hoverPoint = null;
+    mobileArmedTarget = null;
     if (isDrawMode) setSelectedTarget(null);
     drawBtn.classList.toggle('active', isDrawMode);
     renderDrawings();
@@ -3155,6 +3204,7 @@ function initApp() {
     hoverPoint = null;
     selectedTarget = null;
     hoveredTarget = null;
+    mobileArmedTarget = null;
     deleteSelectedBtn.disabled = true;
     getDrawDocRef(currentSymbol, currentInterval).set({ interval: currentInterval, lines: [], shapes: [] });
   };
@@ -3197,6 +3247,7 @@ function initApp() {
       isDrawMode = false;
       pendingPoint = null;
       hoverPoint = null;
+      mobileArmedTarget = null;
       drawBtn.classList.remove('active');
       setSelectedTarget(null);
     }
@@ -3216,7 +3267,15 @@ function initApp() {
 
     if (!isDrawMode) {
       const hitInfo = hitTestWithDragMode(p.point.x, p.point.y);
-      setSelectedTarget(hitInfo ? hitInfo.target : null);
+      if (!hitInfo) {
+        if (isMobile()) mobileArmedTarget = null;
+        setSelectedTarget(null);
+        return;
+      }
+      if (isMobile() && !isTargetUnlockedForMobile(hitInfo.target)) {
+        return;
+      }
+      setSelectedTarget(hitInfo.target);
       return;
     }
 
