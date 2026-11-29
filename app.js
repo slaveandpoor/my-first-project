@@ -105,7 +105,7 @@ function initApp() {
     document.body.appendChild(resetViewBtn);
   }
 
-  // ===== 手機上下檔快捷切換按鈕（最左下角） =====
+  // ===== 手機上下檔快捷切換按鈕（與右下標準視角相對在左側，避開底部日期軸） =====
   let mobileCycleBar = document.getElementById('mobile-cycle-bar');
   let prevStockBtn = document.getElementById('mobile-prev-stock-btn');
   let nextStockBtn = document.getElementById('mobile-next-stock-btn');
@@ -114,8 +114,8 @@ function initApp() {
     mobileCycleBar.id = 'mobile-cycle-bar';
     Object.assign(mobileCycleBar.style, {
       position: 'fixed',
-      left: '12px',
-      bottom: '14px',
+      left: '10px',
+      bottom: '34px',
       zIndex: '36',
       display: 'none',
       gap: '6px',
@@ -123,15 +123,15 @@ function initApp() {
     });
 
     const cycleBtnStyle = {
-      background: 'rgba(26, 31, 46, 0.94)',
+      background: 'rgba(26, 31, 46, 0.92)',
       color: '#e0e3eb',
-      border: '1px solid #3c455c',
+      border: '1px solid #363c4e',
       borderRadius: '6px',
-      padding: '6px 10px',
-      fontSize: '12px',
-      fontWeight: '700',
+      padding: '5px 8px',
+      fontSize: '11px',
+      fontWeight: '600',
       cursor: 'pointer',
-      boxShadow: '0 2px 8px rgba(0,0,0,0.4)',
+      boxShadow: '0 2px 8px rgba(0,0,0,0.35)',
       lineHeight: '1.2',
       touchAction: 'manipulation'
     };
@@ -3355,82 +3355,3 @@ function initApp() {
       watchlistBackdrop.classList.add('open');
       if (watchlistModal) watchlistModal.scrollTop = 0;
     };
-  }
-  if (closeWlBtn && watchlistBackdrop) {
-    closeWlBtn.onclick = () => watchlistBackdrop.classList.remove('open');
-  }
-  if (watchlistBackdrop) {
-    watchlistBackdrop.addEventListener('click', e => {
-      if (e.target === watchlistBackdrop) watchlistBackdrop.classList.remove('open');
-    });
-    watchlistBackdrop.addEventListener('wheel', e => {
-      if (!watchlistModal) return;
-      const delta = e.deltaY;
-      watchlistModal.scrollTop += delta;
-      e.stopPropagation();
-    }, { passive: true });
-  }
-  if (wlAddSymInput) {
-    let symInputTimer = null;
-    wlAddSymInput.addEventListener('input', () => {
-      clearTimeout(symInputTimer);
-      symInputTimer = setTimeout(() => autoPreviewSymbolName(false), 350);
-    });
-    wlAddSymInput.addEventListener('change', () => {
-      clearTimeout(symInputTimer);
-      autoPreviewSymbolName(false);
-    });
-    wlAddSymInput.addEventListener('keydown', async e => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        clearTimeout(symInputTimer);
-        await autoPreviewSymbolName(false);
-        wlAddNameInput?.focus();
-      }
-    });
-  }
-  if (wlLookupNameBtn) {
-    wlLookupNameBtn.onclick = () => autoPreviewSymbolName(true);
-  }
-  if (wlAddGroupBtn && wlNewGroupInput) {
-    wlAddGroupBtn.onclick = async () => {
-      const name = wlNewGroupInput.value.trim();
-      if (!name) return;
-      watchlistGroups.push({ id: 'grp_' + Date.now(), name, items: [] });
-      wlNewGroupInput.value = '';
-      await saveWatchlistGroups();
-    };
-  }
-  if (wlAddItemBtn && wlAddSymInput && wlTargetGroupSelect) {
-    wlAddItemBtn.onclick = async () => {
-      const sym = normalizeSymbolCode(wlAddSymInput.value);
-      if (!sym) return;
-      let label = wlAddNameInput ? wlAddNameInput.value.trim() : '';
-      if (!label) {
-        label = await window.MarketAPI.lookupSymbolName(wlAddSymInput.value, symbolSelect, favMap) || sym;
-      }
-      const targetGrp = watchlistGroups.find(g => g.id === wlTargetGroupSelect.value) || watchlistGroups[0];
-      if (!targetGrp) return;
-
-      const dup = findWatchlistItem(sym);
-      if (dup) {
-        alert(`${sym} 已存在於「${dup.group.name}」中，如需移動請在下方列表切換族群。`);
-        return;
-      }
-      targetGrp.items.push({ symbol: sym, label });
-      wlAddSymInput.value = '';
-      if (wlAddNameInput) wlAddNameInput.value = '';
-      if (wlLookupHint) wlLookupHint.textContent = `✅ 已將「${label} (${sym})」加入「${targetGrp.name}」`;
-      await saveWatchlistGroups();
-    };
-  }
-
-  symbolSelect.onchange = e => switchSymbol(e.target.value);
-  intervalSelect.onchange = e => {
-    currentInterval = e.target.value;
-    switchSymbol(currentSymbol);
-  };
-  searchBtn.onclick = () => switchSymbol(customInput.value);
-  customInput.onkeydown = e => { if (e.key === 'Enter') switchSymbol(customInput.value); };
-  switchSymbol(currentSymbol);
-}
