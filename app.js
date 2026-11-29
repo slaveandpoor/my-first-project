@@ -105,7 +105,7 @@ function initApp() {
     document.body.appendChild(resetViewBtn);
   }
 
-  // ===== 手機上下檔快捷切換按鈕（最左下角） =====
+  // ===== 手機上下檔快捷切換按鈕（最左且往上避開日期） =====
   let mobileCycleBar = document.getElementById('mobile-cycle-bar');
   let prevStockBtn = document.getElementById('mobile-prev-stock-btn');
   let nextStockBtn = document.getElementById('mobile-next-stock-btn');
@@ -115,7 +115,7 @@ function initApp() {
     Object.assign(mobileCycleBar.style, {
       position: 'fixed',
       left: '12px',
-      bottom: '14px',
+      bottom: '34px',
       zIndex: '36',
       display: 'none',
       gap: '6px',
