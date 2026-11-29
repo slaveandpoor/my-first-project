@@ -708,13 +708,81 @@ function initApp() {
     return (!Number.isNaN(w) && w >= 1 && w <= 10) ? w : 2;
   }
 
-  // ===== 四方形(倍數) 各倍率線使用不同於外框的顏色 =====
+  // ===== 四方形(倍數) 各倍率線與標籤幾何及顯示設定 =====
   const RECT_RATIO_PALETTE = ['#ffeb3b', '#00e5ff', '#ff9800', '#e040fb', '#69f0ae', '#ff5252'];
   function getRectRatioColor(boxColor, ratioIndex) {
     const normBox = String(boxColor || '#2962ff').trim().toLowerCase();
     const filtered = RECT_RATIO_PALETTE.filter(c => c.toLowerCase() !== normBox);
     const pool = filtered.length ? filtered : RECT_RATIO_PALETTE;
     return pool[ratioIndex % pool.length];
+  }
+
+  function getRectRatioItems(shape) {
+    if (shape?.type !== 'rect') return [];
+    const p1 = pointToPixel(shape.p1);
+    const p2 = pointToPixel(shape.p2);
+    if (!p1 || !p2) return [];
+
+    const left = Math.min(p1.x, p2.x);
+    const right = Math.max(p1.x, p2.x);
+    const ratios = Array.isArray(shape.ratios) && shape.ratios.length ? shape.ratios : getRatios();
+    const configs = Array.isArray(shape.ratioConfigs) ? shape.ratioConfigs : [];
+    const diffFromEndToStart = shape.p1.price - shape.p2.price;
+    const baseColor = shape.color || '#2962ff';
+
+    drawCtx.save();
+    drawCtx.font = isMobile() ? 'bold 10px sans-serif' : 'bold 11px sans-serif';
+    const padX = 6, h = 17;
+
+    const result = ratios.map((r, rIdx) => {
+      const cfg = configs[rIdx] || {};
+      const showLine = cfg.showLine !== false;
+      const showLabel = cfg.showLabel !== false;
+      const targetPrice = Number((shape.p2.price + diffFromEndToStart * r).toFixed(2));
+      const py = candleSeries.priceToCoordinate(targetPrice);
+      const lineClr = getRectRatioColor(baseColor, rIdx);
+      const labelText = `${r}x : ${targetPrice}`;
+
+      let labelRect = null;
+      if (showLabel && py !== null) {
+        const w = drawCtx.measureText(labelText).width + padX * 2;
+        let centerX = right - 4 - w / 2;
+        let centerY = py;
+        if (cfg.labelPos && cfg.labelPos.price != null) {
+          const customPx = pointToPixel(cfg.labelPos);
+          if (customPx) {
+            centerX = customPx.x;
+            centerY = customPx.y;
+          }
+        }
+        labelRect = {
+          x: centerX - w / 2,
+          y: centerY - h / 2,
+          w,
+          h,
+          centerX,
+          centerY,
+          text: labelText
+        };
+      }
+
+      return {
+        ratioIdx: rIdx,
+        ratio: r,
+        targetPrice,
+        py,
+        color: lineClr,
+        left,
+        right,
+        showLine,
+        showLabel,
+        labelText,
+        labelRect
+      };
+    });
+
+    drawCtx.restore();
+    return result;
   }
 
   // ===== 純四方形 1/2 中線與價格標籤輔助 =====
@@ -1709,8 +1777,22 @@ function initApp() {
     const plotW = chartContainer.clientWidth - getPriceScaleWidth();
     if (mx < 0 || mx > plotW) return null;
 
+    // 1. 優先偵測獨立標籤（四方形倍數數字、純四方形 1/2 價格、量測標籤）
     for (let i = cloudShapes.length - 1; i >= 0; i--) {
       const s = cloudShapes[i];
+      if (s.type === 'rect') {
+        const items = getRectRatioItems(s);
+        for (let k = items.length - 1; k >= 0; k--) {
+          const it = items[k];
+          const lr = it.labelRect;
+          if (it.showLabel && lr && mx >= lr.x - 4 && mx <= lr.x + lr.w + 4 && my >= lr.y - 4 && my <= lr.y + lr.h + 4) {
+            return {
+              target: { kind: 'shape', index: i, subPart: 'ratioLabel', ratioIdx: it.ratioIdx },
+              mode: 'ratioLabel'
+            };
+          }
+        }
+      }
       if (s.type === 'box' && hasBoxMidLine(s)) {
         const geo = getBoxMidGeometry(s);
         const lr = geo?.labelRect;
@@ -1726,7 +1808,25 @@ function initApp() {
       }
     }
 
-    if (selectedTarget?.kind === 'shape') {
+    // 2. 偵測四方形(倍數)內部的各倍率虛線（可單獨選取/移除該條線，不影響數字）
+    for (let i = cloudShapes.length - 1; i >= 0; i--) {
+      const s = cloudShapes[i];
+      if (s.type === 'rect') {
+        const items = getRectRatioItems(s);
+        for (let k = items.length - 1; k >= 0; k--) {
+          const it = items[k];
+          if (it.showLine && it.py !== null && Math.abs(my - it.py) <= lineTol && mx >= it.left && mx <= it.right) {
+            return {
+              target: { kind: 'shape', index: i, subPart: 'ratioLine', ratioIdx: it.ratioIdx },
+              mode: 'ratioLine'
+            };
+          }
+        }
+      }
+    }
+
+    // 3. 已選取圖形的端點與邊線縮放控制
+    if (selectedTarget?.kind === 'shape' && !selectedTarget.subPart) {
       const idx = selectedTarget.index;
       const s = cloudShapes[idx];
       if (s) {
@@ -1751,6 +1851,7 @@ function initApp() {
       }
     }
 
+    // 4. 圖形本體命中偵測
     for (let i = cloudShapes.length - 1; i >= 0; i--) {
       const s = cloudShapes[i];
       if (s.type === 'vline') {
@@ -1800,6 +1901,7 @@ function initApp() {
       }
     }
 
+    // 5. 水平切線命中偵測
     for (let i = cloudLines.length - 1; i >= 0; i--) {
       const ly = candleSeries.priceToCoordinate(cloudLines[i].price);
       if (ly !== null && Math.abs(my - ly) <= lineTol) {
@@ -1812,7 +1914,7 @@ function initApp() {
 
   function getTargetKey(target) {
     if (!target) return '';
-    return `${target.kind}:${target.index}:${target.subPart || ''}`;
+    return `${target.kind}:${target.index}:${target.subPart || ''}:${target.ratioIdx ?? ''}`;
   }
 
   function isTargetUnlockedForMobile(target) {
@@ -1822,7 +1924,7 @@ function initApp() {
 
   function isSameTarget(a, b) {
     if (!a || !b || a.kind !== b.kind || a.index !== b.index) return false;
-    return (a.subPart || null) === (b.subPart || null);
+    return (a.subPart || null) === (b.subPart || null) && (a.ratioIdx ?? null) === (b.ratioIdx ?? null);
   }
 
   function isSameShapeOrLine(a, b) {
@@ -1863,6 +1965,8 @@ function initApp() {
   function drawSingleShape(shape, isPreview = false, highlightState = {}) {
     const isShapeHighlighted = Boolean(highlightState.shape);
     const isMidPriceHighlighted = Boolean(highlightState.midPrice);
+    const hlRatioLineSet = highlightState.ratioLines || new Set();
+    const hlRatioLabelSet = highlightState.ratioLabels || new Set();
     const color = shape.color || '#2962ff';
     const baseWidth = Number(shape.lineWidth) || 2;
     const w = chartContainer.clientWidth - getPriceScaleWidth();
@@ -2066,26 +2170,40 @@ function initApp() {
         drawTag(`起 ${shape.p1.price}`, left + 4, p1.y - 9, color);
         drawTag(`終 ${shape.p2.price}`, left + 4, p2.y + 9, color);
 
-        const ratios = Array.isArray(shape.ratios) && shape.ratios.length ? shape.ratios : getRatios();
-        const diffFromEndToStart = shape.p1.price - shape.p2.price;
-        ratios.forEach((r, rIdx) => {
-          const targetPrice = Number((shape.p2.price + diffFromEndToStart * r).toFixed(2));
-          const py = candleSeries.priceToCoordinate(targetPrice);
-          if (py !== null) {
-            const lineClr = getRectRatioColor(color, rIdx);
+        const ratioItems = getRectRatioItems(shape);
+        ratioItems.forEach(it => {
+          const isLineHl = isShapeHighlighted || hlRatioLineSet.has(it.ratioIdx);
+          const isLabelHl = isShapeHighlighted || hlRatioLabelSet.has(it.ratioIdx);
+
+          if (it.showLine && it.py !== null) {
             drawCtx.save();
             drawCtx.beginPath();
             drawCtx.setLineDash([4, 3]);
-            drawCtx.strokeStyle = lineClr;
-            drawCtx.lineWidth = isShapeHighlighted ? 1.8 : 1.3;
-            drawCtx.moveTo(left, py);
-            drawCtx.lineTo(right, py);
+            drawCtx.strokeStyle = it.color;
+            drawCtx.lineWidth = isLineHl ? 2.4 : 1.4;
+            if (isLineHl) {
+              drawCtx.shadowColor = it.color;
+              drawCtx.shadowBlur = 6;
+            }
+            drawCtx.moveTo(left, it.py);
+            drawCtx.lineTo(right, it.py);
             drawCtx.stroke();
             drawCtx.restore();
+          }
 
-            drawTag(`${r}x : ${targetPrice}`, right - 4, py, lineClr, 'right', false, isShapeHighlighted);
+          if (it.showLabel && it.labelRect) {
+            drawTag(
+              it.labelText,
+              it.labelRect.centerX,
+              it.labelRect.centerY,
+              it.color,
+              'center',
+              true,
+              isLabelHl
+            );
           }
         });
+
         if (isShapeHighlighted) {
           drawHandle(p1, color);
           drawHandle(p2, color);
@@ -2240,7 +2358,23 @@ function initApp() {
         (selMatch && selectedTarget.subPart === 'midPrice') ||
         (hovMatch && hoveredTarget.subPart === 'midPrice')
       );
-      drawSingleShape(s, false, { shape: isShapeHl, midPrice: isMidPriceHl });
+
+      const ratioLines = new Set();
+      const ratioLabels = new Set();
+      if (selMatch && selectedTarget.subPart === 'ratioLine' && selectedTarget.ratioIdx != null) {
+        ratioLines.add(selectedTarget.ratioIdx);
+      }
+      if (hovMatch && hoveredTarget.subPart === 'ratioLine' && hoveredTarget.ratioIdx != null) {
+        ratioLines.add(hoveredTarget.ratioIdx);
+      }
+      if (selMatch && selectedTarget.subPart === 'ratioLabel' && selectedTarget.ratioIdx != null) {
+        ratioLabels.add(selectedTarget.ratioIdx);
+      }
+      if (hovMatch && hoveredTarget.subPart === 'ratioLabel' && hoveredTarget.ratioIdx != null) {
+        ratioLabels.add(hoveredTarget.ratioIdx);
+      }
+
+      drawSingleShape(s, false, { shape: isShapeHl, midPrice: isMidPriceHl, ratioLines, ratioLabels });
     });
 
     if (isDrawMode && pendingPoint && hoverPoint) {
@@ -2295,6 +2429,16 @@ function initApp() {
     updateStatusText();
   }
 
+  function ensureRectRatioConfigs(s) {
+    const ratios = Array.isArray(s.ratios) && s.ratios.length ? s.ratios : getRatios();
+    const existing = Array.isArray(s.ratioConfigs) ? s.ratioConfigs : [];
+    s.ratioConfigs = ratios.map((_, idx) => ({
+      showLine: existing[idx]?.showLine !== false,
+      showLabel: existing[idx]?.showLabel !== false,
+      labelPos: existing[idx]?.labelPos ? { ...existing[idx].labelPos } : null
+    }));
+  }
+
   function applyDragAtPixel(mx, my) {
     if (!dragState) return;
     const pt = pixelToPoint(mx, my);
@@ -2309,8 +2453,16 @@ function initApp() {
       cloudLines[target.index] = { ...origItem, price: newPrice };
       syncPriceLinesStyle();
     } else if (target.kind === 'shape') {
+      if (mode === 'ratioLine') return; // 單獨選取倍數線時不位移整個框體，保留供移除操作
+
       const s = JSON.parse(JSON.stringify(origItem));
-      if (mode === 'midPrice') {
+      if (mode === 'ratioLabel') {
+        ensureRectRatioConfigs(s);
+        const rIdx = target.ratioIdx;
+        if (s.ratioConfigs[rIdx]) {
+          s.ratioConfigs[rIdx].labelPos = { logical: pt.logical, time: pt.time, price: pt.price };
+        }
+      } else if (mode === 'midPrice') {
         s.midPricePos = { logical: pt.logical, time: pt.time, price: pt.price };
       } else if (mode === 'label') {
         s.labelPos = { logical: pt.logical, time: pt.time, price: pt.price };
@@ -2330,6 +2482,19 @@ function initApp() {
         if (s.midPricePos) {
           const nl4 = Number((s.midPricePos.logical + dLogical).toFixed(3));
           s.midPricePos = { ...s.midPricePos, logical: nl4, time: logicalToTime(nl4), price: Number((s.midPricePos.price + dPrice).toFixed(2)) };
+        }
+        if (Array.isArray(s.ratioConfigs)) {
+          s.ratioConfigs.forEach(cfg => {
+            if (cfg?.labelPos && cfg.labelPos.price != null) {
+              const nlR = Number((cfg.labelPos.logical + dLogical).toFixed(3));
+              cfg.labelPos = {
+                ...cfg.labelPos,
+                logical: nlR,
+                time: logicalToTime(nlR),
+                price: Number((cfg.labelPos.price + dPrice).toFixed(2))
+              };
+            }
+          });
         }
       } else if (mode === 'p1') {
         s.p1 = { logical: pt.logical, time: pt.time, price: pt.price };
@@ -2375,6 +2540,11 @@ function initApp() {
     if (!startPt) return;
 
     setSelectedTarget(hit.target);
+    if (hit.mode === 'ratioLine') {
+      e.preventDefault();
+      return;
+    }
+
     const origItem = hit.target.kind === 'line'
       ? { ...cloudLines[hit.target.index] }
       : JSON.parse(JSON.stringify(cloudShapes[hit.target.index]));
@@ -2456,6 +2626,11 @@ function initApp() {
 
     mobileVerticalPanState = null;
     setSelectedTarget(hit.target);
+
+    if (hit.mode === 'ratioLine') {
+      e.preventDefault();
+      return;
+    }
 
     const origItem = hit.target.kind === 'line'
       ? { ...cloudLines[hit.target.index] }
@@ -2540,6 +2715,26 @@ function initApp() {
     if (!target) return;
     const docRef = getDrawDocRef(currentSymbol, currentInterval);
 
+    if (target.kind === 'shape' && (target.subPart === 'ratioLine' || target.subPart === 'ratioLabel')) {
+      const rIdx = target.ratioIdx;
+      const nextShapes = cloudShapes.map((s, i) => {
+        if (i !== target.index) return s;
+        const copy = JSON.parse(JSON.stringify(s));
+        copy.interval = currentInterval;
+        ensureRectRatioConfigs(copy);
+        if (copy.ratioConfigs[rIdx]) {
+          if (target.subPart === 'ratioLine') copy.ratioConfigs[rIdx].showLine = false;
+          if (target.subPart === 'ratioLabel') copy.ratioConfigs[rIdx].showLabel = false;
+        }
+        return copy;
+      });
+      selectedTarget = null;
+      hoveredTarget = null;
+      mobileArmedTarget = null;
+      await docRef.set({ interval: currentInterval, shapes: nextShapes }, { merge: true });
+      return;
+    }
+
     if (target.kind === 'shape' && target.subPart === 'midPrice') {
       const nextShapes = cloudShapes.map((s, i) => {
         if (i !== target.index) return s;
@@ -2569,6 +2764,26 @@ function initApp() {
     }
   }
 
+  async function restoreAllRectRatios(shapeIndex) {
+    const s = cloudShapes[shapeIndex];
+    if (!s || s.type !== 'rect') return;
+    const nextShapes = cloudShapes.map((item, i) => {
+      if (i !== shapeIndex) return item;
+      const copy = JSON.parse(JSON.stringify(item));
+      copy.interval = currentInterval;
+      ensureRectRatioConfigs(copy);
+      copy.ratioConfigs.forEach(cfg => {
+        cfg.showLine = true;
+        cfg.showLabel = true;
+      });
+      return copy;
+    });
+    await getDrawDocRef(currentSymbol, currentInterval).set({
+      interval: currentInterval,
+      shapes: nextShapes
+    }, { merge: true });
+  }
+
   const SHAPE_LABELS = {
     vline: '垂直切線',
     trend: '兩點切線',
@@ -2580,11 +2795,18 @@ function initApp() {
     textBox: '註記框'
   };
 
-  function describeItem(kind, item, subPart = null) {
+  function describeItem(kind, item, subPart = null, ratioIdx = null) {
     if (kind === 'line') {
       return `水平切線 @ ${item.price} (${item.lineWidth || 2}px)`;
     }
     const name = SHAPE_LABELS[item.type] || item.type;
+    if (item.type === 'rect' && (subPart === 'ratioLine' || subPart === 'ratioLabel') && ratioIdx != null) {
+      const ratios = Array.isArray(item.ratios) && item.ratios.length ? item.ratios : getRatios();
+      const r = ratios[ratioIdx];
+      const targetPrice = Number((item.p2.price + (item.p1.price - item.p2.price) * r).toFixed(2));
+      const partName = subPart === 'ratioLine' ? '倍數線' : '倍數數字';
+      return `└ ${partName} ${r}x : ${targetPrice}`;
+    }
     if (item.type === 'box' && subPart === 'midPrice') {
       const geo = getBoxMidGeometry(item);
       return `純四方形 1/2 價格 @ ${geo?.displayPrice ?? '--'}`;
@@ -2610,12 +2832,26 @@ function initApp() {
   function renderDrawingsList() {
     const items = [];
     cloudLines.forEach((item, index) => {
-      items.push({ kind: 'line', index, subPart: null, item });
+      items.push({ kind: 'line', index, subPart: null, ratioIdx: null, item });
     });
     cloudShapes.forEach((item, index) => {
-      items.push({ kind: 'shape', index, subPart: null, item });
+      items.push({ kind: 'shape', index, subPart: null, ratioIdx: null, item });
       if (item.type === 'box' && hasBoxMidLine(item)) {
-        items.push({ kind: 'shape', index, subPart: 'midPrice', item });
+        items.push({ kind: 'shape', index, subPart: 'midPrice', ratioIdx: null, item });
+      }
+      if (item.type === 'rect') {
+        const ratios = Array.isArray(item.ratios) && item.ratios.length ? item.ratios : getRatios();
+        const cfgs = Array.isArray(item.ratioConfigs) ? item.ratioConfigs : [];
+        ratios.forEach((_, rIdx) => {
+          const showLine = cfgs[rIdx]?.showLine !== false;
+          const showLabel = cfgs[rIdx]?.showLabel !== false;
+          if (showLine) {
+            items.push({ kind: 'shape', index, subPart: 'ratioLine', ratioIdx: rIdx, item });
+          }
+          if (showLabel) {
+            items.push({ kind: 'shape', index, subPart: 'ratioLabel', ratioIdx: rIdx, item });
+          }
+        });
       }
     });
 
@@ -2624,35 +2860,67 @@ function initApp() {
       return;
     }
 
-    drawingsListEl.innerHTML = items.map(({ kind, index, subPart, item }) => {
+    drawingsListEl.innerHTML = items.map(({ kind, index, subPart, ratioIdx, item }) => {
       const isSel = selectedTarget &&
         selectedTarget.kind === kind &&
         selectedTarget.index === index &&
-        (selectedTarget.subPart || null) === (subPart || null);
-      const color = subPart === 'midPrice' ? getBoxMidLineColor(item) : (item.color || '#2962ff');
+        (selectedTarget.subPart || null) === (subPart || null) &&
+        (selectedTarget.ratioIdx ?? null) === (ratioIdx ?? null);
+
+      let color = item.color || '#2962ff';
+      if (subPart === 'midPrice') color = getBoxMidLineColor(item);
+      else if ((subPart === 'ratioLine' || subPart === 'ratioLabel') && ratioIdx != null) {
+        color = getRectRatioColor(item.color, ratioIdx);
+      }
+
       const subAttr = subPart ? ` data-subpart="${subPart}"` : '';
+      const rIdxAttr = ratioIdx != null ? ` data-ratioidx="${ratioIdx}"` : '';
+
+      let hasHiddenRatioPart = false;
+      if (!subPart && item.type === 'rect') {
+        const ratios = Array.isArray(item.ratios) && item.ratios.length ? item.ratios : getRatios();
+        const cfgs = Array.isArray(item.ratioConfigs) ? item.ratioConfigs : [];
+        hasHiddenRatioPart = ratios.some((_, rIdx) => cfgs[rIdx]?.showLine === false || cfgs[rIdx]?.showLabel === false);
+      }
+
+      const restoreBtnHtml = hasHiddenRatioPart
+        ? `<button class="item-restore-btn" data-index="${index}" style="background:#26324d;color:#90caf9;border:1px solid #3c4f7a;border-radius:4px;padding:2px 6px;font-size:11px;cursor:pointer;margin-right:4px;">恢復線/字</button>`
+        : '';
+
       return `
-        <div class="draw-item ${isSel ? 'selected' : ''}" data-kind="${kind}" data-index="${index}"${subAttr}>
+        <div class="draw-item ${isSel ? 'selected' : ''}" data-kind="${kind}" data-index="${index}"${subAttr}${rIdxAttr}>
           <div class="draw-item-info">
-            <input type="checkbox" class="batch-chk" data-kind="${kind}" data-index="${index}"${subAttr} />
+            <input type="checkbox" class="batch-chk" data-kind="${kind}" data-index="${index}"${subAttr}${rIdxAttr} />
             <span class="color-dot" style="background:${color}"></span>
-            <span title="${describeItem(kind, item, subPart)}">${describeItem(kind, item, subPart)}</span>
+            <span title="${describeItem(kind, item, subPart, ratioIdx)}">${describeItem(kind, item, subPart, ratioIdx)}</span>
           </div>
-          <button class="item-del-btn" data-kind="${kind}" data-index="${index}"${subAttr}>刪除</button>
+          <div style="display:flex;align-items:center;">
+            ${restoreBtnHtml}
+            <button class="item-del-btn" data-kind="${kind}" data-index="${index}"${subAttr}${rIdxAttr}>刪除</button>
+          </div>
         </div>
       `;
     }).join('');
 
     drawingsListEl.querySelectorAll('.draw-item').forEach(row => {
       row.onclick = e => {
-        if (e.target.classList.contains('batch-chk') || e.target.classList.contains('item-del-btn')) return;
+        if (
+          e.target.classList.contains('batch-chk') ||
+          e.target.classList.contains('item-del-btn') ||
+          e.target.classList.contains('item-restore-btn')
+        ) return;
         const t = { kind: row.dataset.kind, index: Number(row.dataset.index) };
         if (row.dataset.subpart) t.subPart = row.dataset.subpart;
+        if (row.dataset.ratioidx !== undefined) t.ratioIdx = Number(row.dataset.ratioidx);
         if (isMobile()) mobileArmedTarget = { ...t };
         setSelectedTarget(t);
       };
       row.ondblclick = e => {
-        if (e.target.classList.contains('batch-chk') || e.target.classList.contains('item-del-btn')) return;
+        if (
+          e.target.classList.contains('batch-chk') ||
+          e.target.classList.contains('item-del-btn') ||
+          e.target.classList.contains('item-restore-btn')
+        ) return;
         const kind = row.dataset.kind;
         const idx = Number(row.dataset.index);
         if (kind === 'shape' && cloudShapes[idx]?.type === 'textBox') {
@@ -2663,11 +2931,19 @@ function initApp() {
       };
     });
 
+    drawingsListEl.querySelectorAll('.item-restore-btn').forEach(btn => {
+      btn.onclick = async e => {
+        e.stopPropagation();
+        await restoreAllRectRatios(Number(btn.dataset.index));
+      };
+    });
+
     drawingsListEl.querySelectorAll('.item-del-btn').forEach(btn => {
       btn.onclick = async e => {
         e.stopPropagation();
         const t = { kind: btn.dataset.kind, index: Number(btn.dataset.index) };
         if (btn.dataset.subpart) t.subPart = btn.dataset.subpart;
+        if (btn.dataset.ratioidx !== undefined) t.ratioIdx = Number(btn.dataset.ratioidx);
         await deleteTarget(t);
       };
     });
@@ -2680,13 +2956,42 @@ function initApp() {
     const shapeDelSet = new Set(checked.filter(c => c.dataset.kind === 'shape' && !c.dataset.subpart).map(c => Number(c.dataset.index)));
     const midDelSet = new Set(checked.filter(c => c.dataset.kind === 'shape' && c.dataset.subpart === 'midPrice').map(c => Number(c.dataset.index)));
 
+    const ratioLineDelMap = new Map();
+    const ratioLabelDelMap = new Map();
+    checked.forEach(c => {
+      if (c.dataset.kind !== 'shape') return;
+      const idx = Number(c.dataset.index);
+      const rIdx = c.dataset.ratioidx !== undefined ? Number(c.dataset.ratioidx) : null;
+      if (c.dataset.subpart === 'ratioLine' && rIdx != null) {
+        if (!ratioLineDelMap.has(idx)) ratioLineDelMap.set(idx, new Set());
+        ratioLineDelMap.get(idx).add(rIdx);
+      } else if (c.dataset.subpart === 'ratioLabel' && rIdx != null) {
+        if (!ratioLabelDelMap.has(idx)) ratioLabelDelMap.set(idx, new Set());
+        ratioLabelDelMap.get(idx).add(rIdx);
+      }
+    });
+
     const nextLines = cloudLines.filter((_, i) => !lineDelSet.has(i));
     const nextShapes = cloudShapes
-      .filter((_, i) => !shapeDelSet.has(i))
-      .map((s, i) => {
-        if (!midDelSet.has(i)) return s;
-        const copy = { ...s, interval: currentInterval, showMidLine: false };
-        delete copy.midPricePos;
+      .map((s, i) => ({ s, origIdx: i }))
+      .filter(({ origIdx }) => !shapeDelSet.has(origIdx))
+      .map(({ s, origIdx }) => {
+        let copy = JSON.parse(JSON.stringify(s));
+        if (midDelSet.has(origIdx)) {
+          copy.interval = currentInterval;
+          copy.showMidLine = false;
+          delete copy.midPricePos;
+        }
+        if (copy.type === 'rect' && (ratioLineDelMap.has(origIdx) || ratioLabelDelMap.has(origIdx))) {
+          copy.interval = currentInterval;
+          ensureRectRatioConfigs(copy);
+          (ratioLineDelMap.get(origIdx) || []).forEach(rIdx => {
+            if (copy.ratioConfigs[rIdx]) copy.ratioConfigs[rIdx].showLine = false;
+          });
+          (ratioLabelDelMap.get(origIdx) || []).forEach(rIdx => {
+            if (copy.ratioConfigs[rIdx]) copy.ratioConfigs[rIdx].showLabel = false;
+          });
+        }
         return copy;
       });
     selectedTarget = null;
@@ -2891,7 +3196,8 @@ function initApp() {
         if (!isSameTarget(hit, hoveredTarget)) {
           hoveredTarget = hit;
           if (!hitInfo) chartContainer.style.cursor = '';
-          else if (hitInfo.mode === 'label' || hitInfo.mode === 'midPrice') chartContainer.style.cursor = 'move';
+          else if (hitInfo.mode === 'label' || hitInfo.mode === 'midPrice' || hitInfo.mode === 'ratioLabel') chartContainer.style.cursor = 'move';
+          else if (hitInfo.mode === 'ratioLine') chartContainer.style.cursor = 'pointer';
           else if (hitInfo.mode === 'p1' || hitInfo.mode === 'p2') chartContainer.style.cursor = 'nwse-resize';
           else if (hitInfo.mode === 'top' || hitInfo.mode === 'bottom') chartContainer.style.cursor = 'ns-resize';
           else if (hitInfo.mode === 'left' || hitInfo.mode === 'right') chartContainer.style.cursor = 'ew-resize';
@@ -3015,7 +3321,7 @@ function initApp() {
     } else if (selectedTarget) {
       const item = selectedTarget.kind === 'line' ? cloudLines[selectedTarget.index] : cloudShapes[selectedTarget.index];
       statusBadge.style.color = '#ffeb3b';
-      statusBadge.textContent = item ? `🎯 [${tfLabel}] 已選取：${describeItem(selectedTarget.kind, item, selectedTarget.subPart)}` : `☁️ ${currentName}`;
+      statusBadge.textContent = item ? `🎯 [${tfLabel}] 已選取：${describeItem(selectedTarget.kind, item, selectedTarget.subPart, selectedTarget.ratioIdx)}` : `☁️ ${currentName}`;
     } else {
       statusBadge.style.color = '#4caf50';
       const total = cloudLines.length + cloudShapes.length;
@@ -3156,15 +3462,35 @@ function initApp() {
     await applyLineWidthChange(getActiveLineWidth());
   };
 
+  function buildUpdatedRectWithRatios(shape, ratios) {
+    const oldRatios = Array.isArray(shape.ratios) ? shape.ratios : [];
+    const oldConfigs = Array.isArray(shape.ratioConfigs) ? shape.ratioConfigs : [];
+    const nextConfigs = ratios.map((r, idx) => {
+      const matchIdx = oldRatios.findIndex(or => Number(or) === Number(r));
+      const src = matchIdx !== -1 ? oldConfigs[matchIdx] : oldConfigs[idx];
+      return {
+        showLine: src?.showLine !== false,
+        showLabel: src?.showLabel !== false,
+        labelPos: src?.labelPos ? { ...src.labelPos } : null
+      };
+    });
+    return {
+      ...shape,
+      interval: currentInterval,
+      ratios,
+      ratioConfigs: nextConfigs
+    };
+  }
+
   async function applyNewRatiosToRects() {
     const ratios = getRatios();
     renderDrawings();
     const docRef = getDrawDocRef(currentSymbol, currentInterval);
     if (selectedTarget?.kind === 'shape' && cloudShapes[selectedTarget.index]?.type === 'rect') {
-      const updated = cloudShapes.map((s, i) => i === selectedTarget.index ? { ...s, interval: currentInterval, ratios } : s);
+      const updated = cloudShapes.map((s, i) => i === selectedTarget.index ? buildUpdatedRectWithRatios(s, ratios) : s);
       await docRef.set({ interval: currentInterval, shapes: updated }, { merge: true });
     } else if (cloudShapes.some(s => s.type === 'rect')) {
-      const updated = cloudShapes.map(s => s.type === 'rect' ? { ...s, interval: currentInterval, ratios } : s);
+      const updated = cloudShapes.map(s => s.type === 'rect' ? buildUpdatedRectWithRatios(s, ratios) : s);
       await docRef.set({ interval: currentInterval, shapes: updated }, { merge: true });
     }
   }
@@ -3359,7 +3685,13 @@ function initApp() {
         shape.showMidLine = true;
       }
       if (tool === 'rect') {
-        shape.ratios = getRatios();
+        const ratios = getRatios();
+        shape.ratios = ratios;
+        shape.ratioConfigs = ratios.map(() => ({
+          showLine: true,
+          showLabel: true,
+          labelPos: null
+        }));
       }
       if (tool === 'measure') {
         const midLogical = (p1.logical + p2.logical) / 2;
