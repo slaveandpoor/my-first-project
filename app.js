@@ -65,22 +65,75 @@ function initApp() {
   const wlLookupHint = document.getElementById('wl-lookup-hint');
   const wlGroupsContainer = document.getElementById('watchlist-groups-container');
 
-  // ===== 動態建立「群組快速切換列」 =====
+  // ===== 動態建立「群組快速切換列」（同步桌機/手機工具列顯示與捲軸邏輯） =====
+  let groupSwitcherStyleEl = document.getElementById('group-switcher-style');
+  if (!groupSwitcherStyleEl) {
+    groupSwitcherStyleEl = document.createElement('style');
+    groupSwitcherStyleEl.id = 'group-switcher-style';
+    groupSwitcherStyleEl.textContent = `
+      #group-switcher-bar {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 10px;
+        background: #171c28;
+        border-bottom: 1px solid #2a2e39;
+        font-size: 12px;
+        z-index: 20;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        overflow-y: hidden;
+        scrollbar-width: thin;
+        scrollbar-color: #414961 #171c28;
+        -webkit-overflow-scrolling: touch;
+      }
+      #group-switcher-bar::-webkit-scrollbar {
+        height: 6px;
+      }
+      #group-switcher-bar::-webkit-scrollbar-track {
+        background: #171c28;
+      }
+      #group-switcher-bar::-webkit-scrollbar-thumb {
+        background: #414961;
+        border-radius: 3px;
+      }
+      #group-switcher-bar .gs-label {
+        color: #9598a1;
+        font-weight: 600;
+        flex: 0 0 auto;
+        white-space: nowrap;
+      }
+      #group-switcher-bar .gs-btn {
+        flex: 0 0 auto;
+        white-space: nowrap;
+        border-radius: 5px;
+        padding: 4px 9px;
+        font-size: 12px;
+        cursor: pointer;
+        transition: all 0.15s ease;
+      }
+      @media (max-width: 768px) {
+        #group-switcher-bar {
+          flex-wrap: wrap;
+          overflow-x: visible;
+          overflow-y: visible;
+          padding: 5px 8px;
+          gap: 5px;
+          font-size: 11px;
+        }
+        #group-switcher-bar .gs-btn {
+          padding: 4px 8px;
+          font-size: 11px;
+        }
+      }
+    `;
+    document.head.appendChild(groupSwitcherStyleEl);
+  }
+
   let groupSwitcherBar = document.getElementById('group-switcher-bar');
   if (!groupSwitcherBar && chartsWrapper) {
     groupSwitcherBar = document.createElement('div');
     groupSwitcherBar.id = 'group-switcher-bar';
-    Object.assign(groupSwitcherBar.style, {
-      display: 'flex',
-      flexWrap: 'wrap',
-      gap: '6px',
-      alignItems: 'center',
-      padding: '6px 10px',
-      background: '#171c28',
-      borderBottom: '1px solid #2a2e39',
-      fontSize: '12px',
-      zIndex: '20'
-    });
     chartsWrapper.parentElement?.insertBefore(groupSwitcherBar, chartsWrapper);
   }
 
@@ -533,27 +586,22 @@ function initApp() {
 
     groupSwitcherBar.innerHTML = '';
     const titleSpan = document.createElement('span');
+    titleSpan.className = 'gs-label';
     titleSpan.textContent = '群組畫面：';
-    titleSpan.style.color = '#9598a1';
-    titleSpan.style.fontWeight = '600';
     groupSwitcherBar.appendChild(titleSpan);
 
     allGroups.forEach(grp => {
       const isActive = grp.id === activeGroupId;
       const btn = document.createElement('button');
       btn.type = 'button';
+      btn.className = 'gs-btn';
       btn.textContent = `${grp.name} (${(grp.items || []).length})`;
       btn.title = `切換到「${grp.name}」並跳至第 1 檔股票`;
       Object.assign(btn.style, {
         background: isActive ? '#2962ff' : '#222838',
         color: isActive ? '#ffffff' : '#d1d4dc',
         border: isActive ? '1px solid #4d7cff' : '1px solid #363c4e',
-        borderRadius: '5px',
-        padding: '4px 9px',
-        fontSize: '12px',
-        fontWeight: isActive ? '700' : '500',
-        cursor: 'pointer',
-        transition: 'all 0.15s ease'
+        fontWeight: isActive ? '700' : '500'
       });
       btn.onclick = () => switchToGroupFirstStock(grp.id);
       groupSwitcherBar.appendChild(btn);
@@ -4218,7 +4266,6 @@ function initApp() {
         const customMatch = findWatchlistItem(currentSymbol);
         currentName = customMatch?.item?.label || await window.MarketAPI.fetchChineseName(currentSymbol, symbolSelect, favMap);
 
-        // 若目前選定群組不包含此標的，自動對齊到該標的所屬群組（未在自選則歸於內建群組）
         const curGroupItems = (getAllGroupsIncludingBuiltin().find(g => g.id === activeGroupId)?.items || []);
         const inActiveGroup = curGroupItems.some(it => normalizeSymbolCode(it.symbol) === normalizeSymbolCode(currentSymbol));
         if (!inActiveGroup) {
