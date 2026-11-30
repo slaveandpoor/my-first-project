@@ -43,6 +43,7 @@
     button.danger { background: #b22833; color: #fff; }
     button.primary { background: #2962ff; color: #fff; border-color: #2962ff; }
     button:disabled { opacity: 0.45; cursor: not-allowed; }
+    #restore-labels-btn { color: #ffeb3b; border-color: #4a5268; }
     label.chk { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; background: #2a2e39; border: 1px solid #363a45; padding: 3px 6px; border-radius: 4px; cursor: pointer; user-select: none; white-space: nowrap; }
     label.chk input { width: auto; margin: 0; }
 
@@ -329,6 +330,7 @@
       input#custom-symbol { width: 78px; }
       input#rect-ratios { width: 88px; font-size: 10px; }
       input[type="color"] { width: 24px; height: 22px; }
+      #restore-labels-btn { font-size: 11px; padding: 3px 5px; }
       .pane-resizer { flex: 0 0 8px; height: 8px; }
       #ohlc-legend {
         top: 4px;
@@ -446,6 +448,7 @@
       <input id="rect-ratios" type="text" value="0.333, 0.5, 0.6667" title="四方形倍數(由起點算，逗號分隔，按Enter即時更新)" placeholder="0.333,0.5,0.6667" />
       <button id="delete-selected-btn" class="danger" disabled title="刪除目前選取的線條/圖形 (Delete鍵)">❌ 刪選取</button>
       <button id="manage-list-btn" title="開啟繪圖清單">📋 清單</button>
+      <button id="restore-labels-btn" title="回復所有被移動或刪除的主圖價格標籤">🏷️ 回復標籤</button>
       <button id="clear-lines-btn" class="danger" title="清除全部雲端繪圖">🗑️ 全清</button>
     </div>
   </header>
