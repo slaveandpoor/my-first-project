@@ -15,7 +15,7 @@
       overflow: hidden;
     }
 
-    /* ===== 頂部工具列：響應式自動換行、避免小螢幕截斷 ===== */
+    /* ===== 頂部工具列：手機與電腦統一規則，窄視窗自動換行不截斷 ===== */
     #toolbar {
       display: flex;
       flex-wrap: wrap;
@@ -124,44 +124,6 @@
       overflow: hidden;
       text-overflow: ellipsis;
       max-width: 260px;
-    }
-
-    /* 中型筆電螢幕緊湊微調 (<= 1480px) */
-    @media (max-width: 1480px) {
-      #toolbar { padding: 5px 8px; gap: 5px 6px; }
-      .group { gap: 4px; }
-      select, input[type="text"], button, .chk-label, #status-badge {
-        font-size: 11.5px;
-        padding: 3px 6px;
-        height: 26px;
-      }
-      input[type="color"] { width: 26px; height: 26px; }
-      #symbol-select { max-width: 165px; }
-      #custom-symbol { width: 82px; }
-      #rect-ratios { width: 98px; }
-      #status-badge { max-width: 210px; }
-    }
-
-    /* 手機與窄螢幕自動分排並完整顯示所有按鈕 (<= 768px) */
-    @media (max-width: 768px) {
-      #toolbar {
-        padding: 5px 6px;
-        gap: 4px;
-        max-height: 36vh;
-        overflow-y: auto;
-      }
-      .group { width: 100%; justify-content: flex-start; gap: 4px; }
-      .brand-title { font-size: 12px; }
-      select, input[type="text"], button, .chk-label, #status-badge {
-        font-size: 11px;
-        padding: 2px 5px;
-        height: 25px;
-      }
-      input[type="color"] { width: 25px; height: 25px; }
-      #symbol-select { max-width: 135px; }
-      #custom-symbol { width: 72px; }
-      #rect-ratios { width: 88px; }
-      #status-badge { max-width: 100%; flex: 1 1 auto; }
     }
 
     /* ===== 圖表區域 ===== */
@@ -567,7 +529,7 @@
     </div>
   </div>
 
-  <script src="data.js?v=61"></script>
-  <script src="app.js?v=61"></script>
+  <script src="data.js?v=62"></script>
+  <script src="app.js?v=62"></script>
 </body>
 </html>
