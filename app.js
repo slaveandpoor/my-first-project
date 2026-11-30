@@ -65,7 +65,7 @@ function initApp() {
   const wlLookupHint = document.getElementById('wl-lookup-hint');
   const wlGroupsContainer = document.getElementById('watchlist-groups-container');
 
-  // ===== 動態建立「群組快速切換列」（同步桌機/手機工具列顯示與捲軸邏輯） =====
+  // ===== 動態建立「群組快速切換列」（比照工具列：手機左右滑動；桌機項目多時顯示水平捲軸） =====
   let groupSwitcherStyleEl = document.getElementById('group-switcher-style');
   if (!groupSwitcherStyleEl) {
     groupSwitcherStyleEl = document.createElement('style');
@@ -84,18 +84,20 @@ function initApp() {
         overflow-x: auto;
         overflow-y: hidden;
         scrollbar-width: thin;
-        scrollbar-color: #414961 #171c28;
-        -webkit-overflow-scrolling: touch;
+        scrollbar-color: #4b556e #171c28;
       }
       #group-switcher-bar::-webkit-scrollbar {
-        height: 6px;
+        height: 7px;
       }
       #group-switcher-bar::-webkit-scrollbar-track {
         background: #171c28;
       }
       #group-switcher-bar::-webkit-scrollbar-thumb {
-        background: #414961;
-        border-radius: 3px;
+        background: #4b556e;
+        border-radius: 4px;
+      }
+      #group-switcher-bar::-webkit-scrollbar-thumb:hover {
+        background: #637091;
       }
       #group-switcher-bar .gs-label {
         color: #9598a1;
@@ -114,14 +116,22 @@ function initApp() {
       }
       @media (max-width: 768px) {
         #group-switcher-bar {
-          flex-wrap: wrap;
-          overflow-x: visible;
-          overflow-y: visible;
+          flex-wrap: nowrap;
+          overflow-x: auto;
+          overflow-y: hidden;
           padding: 5px 8px;
           gap: 5px;
           font-size: 11px;
+          -webkit-overflow-scrolling: touch;
+          scrollbar-width: none;
+        }
+        #group-switcher-bar::-webkit-scrollbar {
+          display: none;
+          height: 0;
         }
         #group-switcher-bar .gs-btn {
+          flex: 0 0 auto;
+          white-space: nowrap;
           padding: 4px 8px;
           font-size: 11px;
         }
