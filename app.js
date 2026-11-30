@@ -79,7 +79,7 @@ function initApp() {
   const noteCancelBtn = document.getElementById('note-cancel-btn');
   const noteConfirmBtn = document.getElementById('note-confirm-btn');
 
-  // ===== 一鍵回標準位置與大小按鈕 + 回復標籤按鈕 =====
+  // ===== 一鍵回標準位置與大小按鈕 + 回復價格標籤按鈕 =====
   let resetViewBtn = document.getElementById('reset-view-btn');
   let restoreLabelsBtn = document.getElementById('restore-labels-btn');
   if (!resetViewBtn && chartsWrapper) {
@@ -110,11 +110,11 @@ function initApp() {
     restoreLabelsBtn = document.createElement('button');
     restoreLabelsBtn.id = 'restore-labels-btn';
     restoreLabelsBtn.type = 'button';
-    restoreLabelsBtn.textContent = '🏷️ 回復標籤';
-    restoreLabelsBtn.title = '回復所有被移動或刪除的價格/切線/現價/高低價標籤';
+    restoreLabelsBtn.textContent = '🏷️ 回復價格標籤';
+    restoreLabelsBtn.title = '回復所有被移動或刪除的主圖價格標籤';
     Object.assign(restoreLabelsBtn.style, {
       position: 'fixed',
-      right: '176px',
+      right: '188px',
       bottom: '34px',
       zIndex: '35',
       background: 'rgba(26, 31, 46, 0.92)',
@@ -248,6 +248,18 @@ function initApp() {
     return { lines, shapes, markerLabels };
   };
 
+  function createSolidPriceLine(item, isHighlighted = false) {
+    const baseWidth = Number(item.lineWidth) || 2;
+    return candleSeries.createPriceLine({
+      price: item.price,
+      color: item.color || '#2962ff',
+      lineWidth: isHighlighted ? Math.min(4, baseWidth + 1.5) : Math.min(4, baseWidth),
+      lineStyle: LightweightCharts.LineStyle.Solid,
+      axisLabelVisible: true,
+      title: isHighlighted ? '★已選取' : '雲端線'
+    });
+  }
+
   // ===== 撤銷 / 回復快照紀錄（支援移動與刪除回復） =====
   let undoStack = [];
   let markerLabelsState = {};
@@ -313,13 +325,7 @@ function initApp() {
 
     priceLines.forEach(l => candleSeries.removePriceLine(l));
     priceLines = [];
-    cloudLines.forEach(item => priceLines.push(candleSeries.createPriceLine({
-      price: item.price,
-      color: item.color || '#2962ff',
-      lineWidth: Math.min(4, Number(item.lineWidth) || 2),
-      axisLabelVisible: true,
-      title: '雲端線'
-    })));
+    cloudLines.forEach(item => priceLines.push(createSolidPriceLine(item, false)));
     syncPriceLinesStyle();
     renderDrawings();
     renderDrawingsList();
@@ -329,7 +335,7 @@ function initApp() {
     statusBadge.textContent = '↩️ 已回復上一步操作';
   }
 
-  async function restoreAllLabelsAndParts() {
+  async function restoreAllPriceLabelsAndParts() {
     pushUndoSnapshot();
     markerLabelsState = getDefaultMarkerLabels();
     cloudShapes = cloudShapes.map(s => {
@@ -339,8 +345,6 @@ function initApp() {
       delete copy.p2LabelPos;
       delete copy.p1LabelHidden;
       delete copy.p2LabelHidden;
-      delete copy.vlineLabelPos;
-      delete copy.vlineLabelHidden;
       delete copy.labelPos;
       delete copy.labelHidden;
       delete copy.midPricePos;
@@ -366,7 +370,7 @@ function initApp() {
     updateStatusText();
     await persistCurrentDrawingsAndLabels();
     statusBadge.style.color = '#ffeb3b';
-    statusBadge.textContent = '🏷️ 已回復所有標籤位置與顯示';
+    statusBadge.textContent = '🏷️ 已回復所有主圖價格標籤位置與顯示';
   }
 
   // ===== 自訂分類族群、排序、命名自選名單 =====
@@ -857,7 +861,7 @@ function initApp() {
     return (!Number.isNaN(w) && w >= 1 && w <= 10) ? w : 2;
   }
 
-  // ===== 切線 / 量測 / 垂直線 各標籤幾何輔助 =====
+  // ===== 價格標籤幾何輔助（不含垂直切線日期標籤） =====
   function makeBoxRect(centerX, centerY, text, isBadge = false) {
     drawCtx.save();
     drawCtx.font = isMobile() ? 'bold 10px sans-serif' : 'bold 11px sans-serif';
@@ -876,30 +880,9 @@ function initApp() {
     };
   }
 
-  function getShapeLabelBoxes(shape) {
+  function getShapePriceLabelBoxes(shape) {
     const boxes = [];
     if (!shape) return boxes;
-
-    if (shape.type === 'vline') {
-      if (shape.vlineLabelHidden) return boxes;
-      const p1 = pointToPixel(shape.p1);
-      if (p1) {
-        const h = chartContainer.clientHeight;
-        const label = shape.p1.time ? fmtTime(shape.p1.time) : `idx:${Math.round(shape.p1.logical)}`;
-        let cx = p1.x + 4 + 36;
-        let cy = h - 18;
-        if (shape.vlineLabelPos && shape.vlineLabelPos.price != null) {
-          const customPx = pointToPixel(shape.vlineLabelPos);
-          if (customPx) {
-            cx = customPx.x;
-            cy = customPx.y;
-          }
-        }
-        const rect = makeBoxRect(cx, cy, label, true);
-        boxes.push({ subPart: 'vlineLabel', rect, text: label });
-      }
-      return boxes;
-    }
 
     if (shape.type === 'trend' || shape.type === 'ray') {
       const p1 = pointToPixel(shape.p1);
@@ -985,7 +968,7 @@ function initApp() {
     return boxes;
   }
 
-  // ===== 四方形(倍數) 各倍率線與標籤幾何及顯示設定 =====
+  // ===== 四方形(倍數) 各倍率線與價格標籤幾何及顯示設定 =====
   const RECT_RATIO_PALETTE = ['#ffeb3b', '#00e5ff', '#ff9800', '#e040fb', '#69f0ae', '#ff5252'];
   function getRectRatioColor(boxColor, ratioIndex) {
     const normBox = String(boxColor || '#2962ff').trim().toLowerCase();
@@ -1352,7 +1335,7 @@ function initApp() {
     resetViewBtn.onclick = () => resetToStandardView();
   }
   if (restoreLabelsBtn) {
-    restoreLabelsBtn.onclick = () => restoreAllLabelsAndParts();
+    restoreLabelsBtn.onclick = () => restoreAllPriceLabelsAndParts();
   }
 
   // ===== 手機主圖上下平移支援 =====
@@ -1559,12 +1542,14 @@ function initApp() {
     wickUpColor: COLOR_UP,
     wickDownColor: COLOR_DOWN,
     wickColor: COLOR_FLAT,
-    lastValueVisible: false
+    lastValueVisible: false,
+    priceLineVisible: false
   });
 
   const volumeSeries = volChart.addHistogramSeries({
     priceFormat: { type: 'volume' },
-    lastValueVisible: false
+    lastValueVisible: false,
+    priceLineVisible: false
   });
 
   const kdKSeries = subChart.addLineSeries({ color: '#ffeb3b', lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false });
@@ -2059,7 +2044,7 @@ function initApp() {
     const plotW = chartContainer.clientWidth - getPriceScaleWidth();
     if (mx < 0 || mx > plotW) return null;
 
-    // 1. 優先偵測獨立標籤（切線端點/線條/量測/四方形倍數/1/2價格/現價/最高/最低價）
+    // 1. 優先偵測主圖價格標籤（切線起終價、量測起終價/差值、四方形倍數/1/2價格、現價/最高/最低價）
     for (let i = cloudShapes.length - 1; i >= 0; i--) {
       const s = cloudShapes[i];
       if (s.type === 'rect') {
@@ -2088,9 +2073,9 @@ function initApp() {
           return { target: { kind: 'shape', index: i, subPart: 'measureLabel' }, mode: 'label' };
         }
       }
-      const shapeBoxes = getShapeLabelBoxes(s);
-      for (let b = shapeBoxes.length - 1; b >= 0; b--) {
-        const sb = shapeBoxes[b];
+      const priceBoxes = getShapePriceLabelBoxes(s);
+      for (let b = priceBoxes.length - 1; b >= 0; b--) {
+        const sb = priceBoxes[b];
         const r = sb.rect;
         if (r && mx >= r.x - 4 && mx <= r.x + r.w + 4 && my >= r.y - 4 && my <= r.y + r.h + 4) {
           return {
@@ -2309,11 +2294,8 @@ function initApp() {
         drawCtx.stroke();
         drawCtx.setLineDash([]);
         drawCtx.shadowBlur = 0;
-        const boxes = getShapeLabelBoxes(shape);
-        const vb = boxes.find(b => b.subPart === 'vlineLabel');
-        if (vb) {
-          drawTag(vb.text, vb.rect.centerX, vb.rect.centerY, color, 'center', true, isShapeHighlighted || hlSubParts.has('vlineLabel'));
-        }
+        const label = shape.p1.time ? fmtTime(shape.p1.time) : `idx:${Math.round(shape.p1.logical)}`;
+        drawTag(label, p1.x + 4, h - 18, color, 'left', false, isShapeHighlighted);
         if (isShapeHighlighted) drawHandle({ x: p1.x, y: h / 2 }, color);
       }
     } else if (shape.type === 'trend' || shape.type === 'ray') {
@@ -2353,7 +2335,7 @@ function initApp() {
             drawCtx.stroke();
           }
         });
-        const boxes = getShapeLabelBoxes(shape);
+        const boxes = getShapePriceLabelBoxes(shape);
         boxes.forEach(b => {
           drawTag(b.text, b.rect.centerX, b.rect.centerY, color, 'center', true, isShapeHighlighted || hlSubParts.has(b.subPart));
         });
@@ -2390,7 +2372,7 @@ function initApp() {
         if (labelPt && !shape.labelHidden) {
           drawTag(summaryLabel, labelPt.x, labelPt.y, color, 'center', true, isShapeHighlighted || hlSubParts.has('measureLabel'));
         }
-        const boxes = getShapeLabelBoxes(shape);
+        const boxes = getShapePriceLabelBoxes(shape);
         boxes.forEach(b => {
           drawTag(b.text, b.rect.centerX, b.rect.centerY, color, 'center', true, isShapeHighlighted || hlSubParts.has(b.subPart));
         });
@@ -2490,7 +2472,7 @@ function initApp() {
 
         drawCtx.setLineDash([]);
         drawCtx.shadowBlur = 0;
-        const boxes = getShapeLabelBoxes(shape);
+        const boxes = getShapePriceLabelBoxes(shape);
         boxes.forEach(b => {
           drawTag(b.text, b.rect.centerX, b.rect.centerY, color, 'center', true, isShapeHighlighted || hlSubParts.has(b.subPart));
         });
@@ -2763,6 +2745,7 @@ function initApp() {
         price: item.price,
         color: item.color || '#2962ff',
         lineWidth: isHighlighted ? Math.min(4, baseWidth + 1.5) : Math.min(4, baseWidth),
+        lineStyle: LightweightCharts.LineStyle.Solid,
         title: isHighlighted ? '★已選取' : '雲端線'
       });
     });
@@ -2850,8 +2833,6 @@ function initApp() {
         s.p1LabelPos = { logical: pt.logical, time: pt.time, price: pt.price };
       } else if (mode === 'p2Label') {
         s.p2LabelPos = { logical: pt.logical, time: pt.time, price: pt.price };
-      } else if (mode === 'vlineLabel') {
-        s.vlineLabelPos = { logical: pt.logical, time: pt.time, price: pt.price };
       } else if (mode === 'move') {
         if (s.p1) {
           const nl = Number((s.p1.logical + dLogical).toFixed(3));
@@ -2872,10 +2853,6 @@ function initApp() {
         if (s.p2LabelPos) {
           const nl = Number((s.p2LabelPos.logical + dLogical).toFixed(3));
           s.p2LabelPos = { ...s.p2LabelPos, logical: nl, time: logicalToTime(nl), price: Number((s.p2LabelPos.price + dPrice).toFixed(2)) };
-        }
-        if (s.vlineLabelPos) {
-          const nl = Number((s.vlineLabelPos.logical + dLogical).toFixed(3));
-          s.vlineLabelPos = { ...s.vlineLabelPos, logical: nl, time: logicalToTime(nl), price: Number((s.vlineLabelPos.price + dPrice).toFixed(2)) };
         }
         if (s.midPricePos) {
           const nl4 = Number((s.midPricePos.logical + dLogical).toFixed(3));
@@ -3142,11 +3119,10 @@ function initApp() {
       return;
     }
 
-    if (target.kind === 'shape' && ['p1Label', 'p2Label', 'vlineLabel', 'measureLabel'].includes(target.subPart)) {
+    if (target.kind === 'shape' && ['p1Label', 'p2Label', 'measureLabel'].includes(target.subPart)) {
       const propMap = {
         p1Label: 'p1LabelHidden',
         p2Label: 'p2LabelHidden',
-        vlineLabel: 'vlineLabelHidden',
         measureLabel: 'labelHidden'
       };
       const flagKey = propMap[target.subPart];
@@ -3215,13 +3191,7 @@ function initApp() {
       deleteSelectedBtn.disabled = true;
       priceLines.forEach(l => candleSeries.removePriceLine(l));
       priceLines = [];
-      cloudLines.forEach(item => priceLines.push(candleSeries.createPriceLine({
-        price: item.price,
-        color: item.color || '#2962ff',
-        lineWidth: Math.min(4, Number(item.lineWidth) || 2),
-        axisLabelVisible: true,
-        title: '雲端線'
-      })));
+      cloudLines.forEach(item => priceLines.push(createSolidPriceLine(item, false)));
       renderDrawings();
       renderDrawingsList();
       updateStatusText();
@@ -3273,9 +3243,9 @@ function initApp() {
   };
 
   const MARKER_LABELS = {
-    current: '現價標籤 (今)',
-    high: '最高價標籤 (▲)',
-    low: '最低價標籤 (▼)'
+    current: '現價價格標籤 (今)',
+    high: '最高價格標籤 (▲)',
+    low: '最低價格標籤 (▼)'
   };
 
   function describeItem(kind, item, subPart = null, ratioIdx = null, markerKey = null) {
@@ -3288,7 +3258,6 @@ function initApp() {
     const name = SHAPE_LABELS[item.type] || item.type;
     if (subPart === 'p1Label') return `└ 起點價格標籤 @ ${item.p1?.price ?? '--'}`;
     if (subPart === 'p2Label') return `└ 終點價格標籤 @ ${item.p2?.price ?? '--'}`;
-    if (subPart === 'vlineLabel') return `└ 垂直切線時間標籤`;
     if (subPart === 'measureLabel') {
       const st = calcStartToTargetStats(item.p1, item.p2);
       return `└ 量測百分比/差值標籤 ${st.pctDisplay} (${st.diffStr})`;
@@ -3297,7 +3266,7 @@ function initApp() {
       const ratios = Array.isArray(item.ratios) && item.ratios.length ? item.ratios : getRatios();
       const r = ratios[ratioIdx];
       const targetPrice = Number((item.p2.price + (item.p1.price - item.p2.price) * r).toFixed(2));
-      const partName = subPart === 'ratioLine' ? '倍數線' : '倍數數字';
+      const partName = subPart === 'ratioLine' ? '倍數線' : '倍數價格';
       return `└ ${partName} ${r}x : ${targetPrice}`;
     }
     if (item.type === 'box' && subPart === 'midPrice') {
@@ -3336,9 +3305,6 @@ function initApp() {
     });
     cloudShapes.forEach((item, index) => {
       items.push({ kind: 'shape', markerKey: null, index, subPart: null, ratioIdx: null, item });
-      if (item.type === 'vline' && !item.vlineLabelHidden) {
-        items.push({ kind: 'shape', markerKey: null, index, subPart: 'vlineLabel', ratioIdx: null, item });
-      }
       if ((item.type === 'trend' || item.type === 'ray' || item.type === 'rect' || item.type === 'measure')) {
         if (!item.p1LabelHidden) {
           items.push({ kind: 'shape', markerKey: null, index, subPart: 'p1Label', ratioIdx: null, item });
@@ -3370,7 +3336,7 @@ function initApp() {
     });
 
     if (!items.length) {
-      drawingsListEl.innerHTML = `<div style="color:#9598a1; font-size:12px; padding:12px; text-align:center;">目前「${TF_NAMES[currentInterval] || currentInterval}」無任何繪圖或標籤</div>`;
+      drawingsListEl.innerHTML = `<div style="color:#9598a1; font-size:12px; padding:12px; text-align:center;">目前「${TF_NAMES[currentInterval] || currentInterval}」無任何繪圖或價格標籤</div>`;
       return;
     }
 
@@ -3486,7 +3452,7 @@ function initApp() {
     });
 
     const subDelMap = new Map();
-    checked.filter(c => c.dataset.kind === 'shape' && ['p1Label', 'p2Label', 'vlineLabel', 'measureLabel'].includes(c.dataset.subpart)).forEach(c => {
+    checked.filter(c => c.dataset.kind === 'shape' && ['p1Label', 'p2Label', 'measureLabel'].includes(c.dataset.subpart)).forEach(c => {
       const idx = Number(c.dataset.index);
       if (!subDelMap.has(idx)) subDelMap.set(idx, new Set());
       subDelMap.get(idx).add(c.dataset.subpart);
@@ -3521,7 +3487,6 @@ function initApp() {
           const propMap = {
             p1Label: 'p1LabelHidden',
             p2Label: 'p2LabelHidden',
-            vlineLabel: 'vlineLabelHidden',
             measureLabel: 'labelHidden'
           };
           subDelMap.get(origIdx).forEach(sp => {
@@ -3553,13 +3518,7 @@ function initApp() {
 
     priceLines.forEach(l => candleSeries.removePriceLine(l));
     priceLines = [];
-    cloudLines.forEach(item => priceLines.push(candleSeries.createPriceLine({
-      price: item.price,
-      color: item.color || '#2962ff',
-      lineWidth: Math.min(4, Number(item.lineWidth) || 2),
-      axisLabelVisible: true,
-      title: '雲端線'
-    })));
+    cloudLines.forEach(item => priceLines.push(createSolidPriceLine(item, false)));
 
     renderDrawings();
     renderDrawingsList();
@@ -3764,7 +3723,6 @@ function initApp() {
             hitInfo.mode === 'measureLabel' ||
             hitInfo.mode === 'p1Label' ||
             hitInfo.mode === 'p2Label' ||
-            hitInfo.mode === 'vlineLabel' ||
             hitInfo.mode === 'midPrice' ||
             hitInfo.mode === 'ratioLabel' ||
             String(hitInfo.mode).startsWith('marker_')
@@ -3928,13 +3886,7 @@ function initApp() {
         ...normalized.markerLabels
       };
 
-      cloudLines.forEach(item => priceLines.push(candleSeries.createPriceLine({
-        price: item.price,
-        color: item.color || '#2962ff',
-        lineWidth: Math.min(4, Number(item.lineWidth) || 2),
-        axisLabelVisible: true,
-        title: '雲端線'
-      })));
+      cloudLines.forEach(item => priceLines.push(createSolidPriceLine(item, false)));
 
       if (selectedTarget) {
         if (selectedTarget.kind === 'marker') {
