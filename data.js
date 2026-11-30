@@ -2,33 +2,21 @@ window.MarketAPI = {
   worker: 'https://' + 'yahoo-proxy.slaveandpoor' + '.workers.dev/?url=',
   nameCache: {},
 
-  parseIntervalMode(intv = '1d') {
-    const raw = String(intv || '1d');
-    const isAdj = raw.endsWith('_adj');
-    const baseInterval = isAdj ? raw.slice(0, -4) : raw;
-    return {
-      mode: raw,
-      baseInterval,
-      isAdjusted: isAdj
-    };
-  },
-
   normalizeCandlesForInterval(list, intv) {
     if (!Array.isArray(list) || !list.length) return [];
-    const { baseInterval } = this.parseIntervalMode(intv);
 
     const dedupByTime = new Map();
     for (const bar of list) {
       if (!bar || typeof bar.time !== 'number' || Number.isNaN(bar.time)) continue;
       let t = bar.time;
 
-      if (baseInterval === '1wk') {
+      if (intv === '1wk') {
         const d = new Date(t * 1000);
         const utcDay = d.getUTCDay(); // 0=Sun, 1=Mon...
         const diffToMon = utcDay === 0 ? -6 : 1 - utcDay;
         const mon = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + diffToMon, 0, 0, 0));
         t = Math.floor(mon.getTime() / 1000);
-      } else if (baseInterval === '1mo') {
+      } else if (intv === '1mo') {
         const d = new Date(t * 1000);
         const firstOfMonth = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1, 0, 0, 0));
         t = Math.floor(firstOfMonth.getTime() / 1000);
@@ -54,6 +42,7 @@ window.MarketAPI = {
 
   isDownsampledWeekly(candles) {
     if (!Array.isArray(candles) || candles.length < 30) return false;
+    // 檢查前 20 根週K的平均間隔，若超過 14 天代表 Yahoo 因 range 過長自動壓縮成月線
     const sampleCount = Math.min(20, candles.length - 1);
     const spanSec = candles[sampleCount].time - candles[0].time;
     const avgDays = spanSec / sampleCount / 86400;
@@ -128,41 +117,16 @@ window.MarketAPI = {
   },
 
   parseYahoo(raw, intv = '1d') {
-    const { isAdjusted } = this.parseIntervalMode(intv);
     const json = typeof raw === 'string' ? JSON.parse(raw) : raw;
-    const r = json.chart.result.at(0);
-    const q = r.indicators.quote.at(0);
-    const adjList = isAdjusted ? r.indicators?.adjclose?.at(0)?.adjclose : null;
-
-    const rawList = r.timestamp.map((t, i) => {
-      const rawOpen = q.open?.at(i);
-      const rawHigh = q.high?.at(i);
-      const rawLow = q.low?.at(i);
-      const rawClose = q.close?.at(i);
-      if (rawOpen == null || rawClose == null || Number.isNaN(rawOpen) || Number.isNaN(rawClose)) {
-        return null;
-      }
-
-      let factor = 1;
-      if (isAdjusted && Array.isArray(adjList)) {
-        const adjClose = adjList.at(i);
-        if (typeof adjClose === 'number' && !Number.isNaN(adjClose) && rawClose !== 0) {
-          factor = adjClose / rawClose;
-        }
-      }
-
-      const hVal = rawHigh != null && !Number.isNaN(rawHigh) ? rawHigh : Math.max(rawOpen, rawClose);
-      const lVal = rawLow != null && !Number.isNaN(rawLow) ? rawLow : Math.min(rawOpen, rawClose);
-
-      return {
-        time: t,
-        open: Number((rawOpen * factor).toFixed(2)),
-        high: Number((hVal * factor).toFixed(2)),
-        low: Number((lVal * factor).toFixed(2)),
-        close: Number((rawClose * factor).toFixed(2)),
-        volume: q.volume ? (q.volume.at(i) || 0) : 0
-      };
-    }).filter(Boolean);
+    const r = json.chart.result.at(0), q = r.indicators.quote.at(0);
+    const rawList = r.timestamp.map((t, i) => ({
+      time: t,
+      open: Number(q.open.at(i)?.toFixed(2)),
+      high: Number(q.high.at(i)?.toFixed(2)),
+      low: Number(q.low.at(i)?.toFixed(2)),
+      close: Number(q.close.at(i)?.toFixed(2)),
+      volume: q.volume ? (q.volume.at(i) || 0) : 0
+    })).filter(c => !isNaN(c.open) && !isNaN(c.close));
 
     const list = this.normalizeCandlesForInterval(rawList, intv);
     if (!list.length) throw new Error('empty');
@@ -170,15 +134,16 @@ window.MarketAPI = {
   },
 
   async queryYahoo(sym, intv, customRange = null) {
-    const { baseInterval } = this.parseIntervalMode(intv);
+    // 1wk 改用 5y（約 260 根純週K），避免 Yahoo 在 max/10y 時對歷史區段降採樣成月K
     const rangeMap = { '60m': '2y', '1d': '2y', '1wk': '5y', '1mo': 'max' };
-    const range = customRange || rangeMap[baseInterval] || '2y';
-    const yUrl = 'https://' + 'query1.finance.yahoo' + `.com/v8/finance/chart/${encodeURIComponent(sym)}?interval=${baseInterval}&range=${range}`;
+    const range = customRange || rangeMap[intv] || '2y';
+    const yUrl = 'https://' + 'query1.finance.yahoo' + `.com/v8/finance/chart/${encodeURIComponent(sym)}?interval=${intv}&range=${range}`;
     try {
       const res = await fetch(this.worker + encodeURIComponent(yUrl));
       if (res.ok) {
         const parsed = this.parseYahoo(await res.text(), intv);
-        if (baseInterval === '1wk' && !customRange && this.isDownsampledWeekly(parsed)) {
+        // 若該標的在預設 range 下前段仍被 Yahoo 壓縮成月線，自動改抓 2y 純週線
+        if (intv === '1wk' && !customRange && this.isDownsampledWeekly(parsed)) {
           return await this.queryYahoo(sym, intv, '2y');
         }
         return parsed;
@@ -188,12 +153,10 @@ window.MarketAPI = {
   },
 
   async fetchCandles(rawSym, intv, isIncremental = false) {
-    const { baseInterval } = this.parseIntervalMode(intv);
-
     if (rawSym.endsWith('USDT')) {
       const bMap = { '60m': '1h', '1d': '1d', '1wk': '1w', '1mo': '1M' };
       const limit = isIncremental ? 5 : 1000;
-      const res = await fetch('https://' + 'api.binance' + `.com/api/v3/klines?symbol=${rawSym}&interval=${bMap[baseInterval] || '1d'}&limit=${limit}`);
+      const res = await fetch('https://' + 'api.binance' + `.com/api/v3/klines?symbol=${rawSym}&interval=${bMap[intv] || '1d'}&limit=${limit}`);
       const mapped = (await res.json()).map(d => ({
         time: Number(d.at(0)) / 1000,
         open: Number(d.at(1)),
@@ -209,7 +172,7 @@ window.MarketAPI = {
     }
 
     const candidates = /^[0-9]{4,6}[A-Z]?$/.test(rawSym) ? [`${rawSym}.TW`, `${rawSym}.TWO`] : [rawSym];
-    const quickRange = isIncremental ? (baseInterval === '60m' ? '5d' : '3mo') : null;
+    const quickRange = isIncremental ? (intv === '60m' ? '5d' : '3mo') : null;
 
     for (const cSym of candidates) {
       const data = await this.queryYahoo(cSym, intv, quickRange);
