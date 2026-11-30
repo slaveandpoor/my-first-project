@@ -7,8 +7,32 @@
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body { width: 100vw; height: 100dvh; overflow: hidden; background: #131722; color: #d1d4dc; font-family: sans-serif; display: flex; flex-direction: column; }
-    header { flex: 0 0 auto; min-height: 46px; display: flex; align-items: center; justify-content: space-between; padding: 4px 10px; background: #1e222d; border-bottom: 1px solid #2a2e39; gap: 6px; overflow: hidden; }
-    .group { display: flex; align-items: center; gap: 5px; flex-wrap: nowrap; min-width: 0; }
+
+    /* 工具列太多時可直接橫向滑動（電腦與手機一致） */
+    header {
+      flex: 0 0 auto;
+      min-height: 46px;
+      display: flex;
+      align-items: center;
+      justify-content: flex-start;
+      padding: 4px 10px;
+      background: #1e222d;
+      border-bottom: 1px solid #2a2e39;
+      gap: 10px;
+      overflow-x: auto;
+      overflow-y: hidden;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: thin;
+      scrollbar-color: #3c4252 #1e222d;
+    }
+    header::-webkit-scrollbar { height: 5px; }
+    header::-webkit-scrollbar-track { background: #1e222d; }
+    header::-webkit-scrollbar-thumb { background: #3c4252; border-radius: 3px; }
+    header::-webkit-scrollbar-thumb:hover { background: #4e566b; }
+
+    .group { display: flex; align-items: center; gap: 5px; flex-wrap: nowrap; flex: 0 0 auto; }
+    .group > * { flex: 0 0 auto; }
+
     h1 { font-size: 14px; color: #fff; white-space: nowrap; }
     #status-badge { font-size: 12px; padding: 3px 8px; border-radius: 4px; background: #2a2e39; color: #4caf50; max-width: 210px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     select, input, button { background: #2a2e39; color: #d1d4dc; border: 1px solid #363a45; padding: 3px 6px; border-radius: 4px; font-size: 12px; white-space: nowrap; }
@@ -280,58 +304,6 @@
     }
     .modal-hint { font-size: 11px; color: #9598a1; }
     .modal-btns { display: flex; justify-content: flex-end; gap: 8px; }
-
-    @media (max-width: 768px) {
-      header {
-        flex: 0 0 auto;
-        height: auto;
-        max-height: 84px;
-        flex-direction: column;
-        align-items: stretch;
-        padding: 4px 6px;
-        gap: 4px;
-        overflow-x: auto;
-        overflow-y: hidden;
-      }
-      .group {
-        gap: 4px;
-        overflow-x: auto;
-        scrollbar-width: none;
-        -webkit-overflow-scrolling: touch;
-      }
-      .group::-webkit-scrollbar { display: none; }
-      h1 { font-size: 13px; }
-      #status-badge { font-size: 11px; padding: 2px 6px; max-width: 135px; }
-      select, input, button, label.chk { font-size: 11px; padding: 3px 5px; }
-      select#symbol-select { max-width: 125px; }
-      select#line-width-select { width: 64px; }
-      input#custom-symbol { width: 78px; }
-      input#rect-ratios { width: 88px; font-size: 10px; }
-      input[type="color"] { width: 24px; height: 22px; }
-      .pane-resizer { flex: 0 0 8px; height: 8px; }
-      #ohlc-legend {
-        top: 4px;
-        left: 6px;
-        font-size: 10.5px;
-        line-height: 1.35;
-        padding: 3px 6px;
-        max-width: calc(100% - 68px);
-      }
-      #vol-legend, #sub-legend {
-        top: 3px;
-        left: 6px;
-        font-size: 10.5px;
-        padding: 2px 6px;
-        max-width: calc(100% - 68px);
-      }
-      #drawings-panel {
-        top: 6px;
-        right: 64px;
-        width: calc(100% - 74px);
-        max-width: 300px;
-        max-height: 75%;
-      }
-    }
   </style>
 </head>
 <body>
