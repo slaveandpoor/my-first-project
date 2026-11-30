@@ -443,7 +443,7 @@ function initApp() {
     const map = {};
     watchlistGroups.forEach(g => {
       (g.items || []).forEach(it => {
-        if (it.symbol) map[it.symbol] = it.label || it.symbol;
+        if (it.symbol && !map[it.symbol]) map[it.symbol] = it.label || it.symbol;
       });
     });
     return map;
@@ -549,13 +549,15 @@ function initApp() {
     };
   }
 
-  function findWatchlistItem(symbol) {
+  function findWatchlistItem(symbol, groupId = null) {
     const target = normalizeSymbolCode(symbol);
     for (let gIdx = 0; gIdx < watchlistGroups.length; gIdx++) {
-      const items = watchlistGroups[gIdx].items || [];
+      const grp = watchlistGroups[gIdx];
+      if (groupId && grp.id !== groupId) continue;
+      const items = grp.items || [];
       const iIdx = items.findIndex(it => normalizeSymbolCode(it.symbol) === target);
       if (iIdx !== -1) {
-        return { gIdx, iIdx, group: watchlistGroups[gIdx], item: items[iIdx] };
+        return { gIdx, iIdx, group: grp, item: items[iIdx] };
       }
     }
     return null;
@@ -4353,9 +4355,9 @@ function initApp() {
       const targetGrp = watchlistGroups.find(g => g.id === wlTargetGroupSelect.value) || watchlistGroups[0];
       if (!targetGrp) return;
 
-      const dup = findWatchlistItem(sym);
-      if (dup) {
-        alert(`${sym} 已存在於「${dup.group.name}」中，如需移動請在下方列表切換族群。`);
+      const dupInSameGroup = findWatchlistItem(sym, targetGrp.id);
+      if (dupInSameGroup) {
+        alert(`${sym} 已存在於「${targetGrp.name}」中。`);
         return;
       }
       targetGrp.items.push({ symbol: sym, label });
