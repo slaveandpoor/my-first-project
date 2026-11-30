@@ -65,6 +65,45 @@ function initApp() {
   const wlLookupHint = document.getElementById('wl-lookup-hint');
   const wlGroupsContainer = document.getElementById('watchlist-groups-container');
 
+  // ===== 動態建立「插入位置」選擇器與「取消插入」按鈕 =====
+  let wlInsertAfterSelect = document.getElementById('wl-insert-after-select');
+  let wlCancelInsertBtn = document.getElementById('wl-cancel-insert-btn');
+  let pendingInsertAfterIndex = null; // null 表示加在尾端；數字表示插入到該 index 之後 (index + 1)
+
+  if (!wlInsertAfterSelect && wlTargetGroupSelect && wlTargetGroupSelect.parentElement) {
+    wlInsertAfterSelect = document.createElement('select');
+    wlInsertAfterSelect.id = 'wl-insert-after-select';
+    wlInsertAfterSelect.title = '選擇插入位置';
+    Object.assign(wlInsertAfterSelect.style, {
+      background: '#131722',
+      color: '#e0e3eb',
+      border: '1px solid #363c4e',
+      borderRadius: '6px',
+      padding: '6px 8px',
+      fontSize: '12px',
+      maxWidth: '210px'
+    });
+    wlTargetGroupSelect.insertAdjacentElement('afterend', wlInsertAfterSelect);
+  }
+
+  if (!wlCancelInsertBtn && wlAddItemBtn && wlAddItemBtn.parentElement) {
+    wlCancelInsertBtn = document.createElement('button');
+    wlCancelInsertBtn.id = 'wl-cancel-insert-btn';
+    wlCancelInsertBtn.type = 'button';
+    wlCancelInsertBtn.textContent = '取消插入';
+    wlCancelInsertBtn.style.display = 'none';
+    Object.assign(wlCancelInsertBtn.style, {
+      background: '#2b303c',
+      color: '#cfd8dc',
+      border: '1px solid #454d63',
+      borderRadius: '6px',
+      padding: '6px 10px',
+      fontSize: '12px',
+      cursor: 'pointer'
+    });
+    wlAddItemBtn.insertAdjacentElement('afterend', wlCancelInsertBtn);
+  }
+
   const colorSelect = document.getElementById('color-select'), customColorInput = document.getElementById('custom-color');
   const lineWidthSelect = document.getElementById('line-width-select');
   const drawToolSelect = document.getElementById('draw-tool-select'), drawBtn = document.getElementById('draw-btn');
@@ -373,7 +412,7 @@ function initApp() {
     statusBadge.textContent = '🏷️ 已回復所有主圖價格標籤位置與顯示';
   }
 
-  // ===== 自訂分類族群、排序、命名自選名單 =====
+  // ===== 自訂分類族群、排序、插入、命名自選名單 =====
   const DEFAULT_WATCHLIST_GROUPS = [
     {
       id: 'grp_us_giants',
@@ -408,6 +447,66 @@ function initApp() {
     return s;
   };
 
+  function syncInsertControls() {
+    if (!wlTargetGroupSelect) return;
+    const grp = watchlistGroups.find(g => g.id === wlTargetGroupSelect.value) || watchlistGroups[0];
+    const items = grp?.items || [];
+
+    if (pendingInsertAfterIndex !== null && (pendingInsertAfterIndex < 0 || pendingInsertAfterIndex >= items.length)) {
+      pendingInsertAfterIndex = null;
+    }
+
+    if (wlInsertAfterSelect) {
+      wlInsertAfterSelect.innerHTML = '';
+      const endOpt = document.createElement('option');
+      endOpt.value = '';
+      endOpt.textContent = `位置：加在最後面（共 ${items.length} 檔）`;
+      wlInsertAfterSelect.appendChild(endOpt);
+
+      items.forEach((it, idx) => {
+        const opt = document.createElement('option');
+        opt.value = String(idx);
+        opt.textContent = `插在第 ${idx + 1} 檔「${it.label || it.symbol}」下方`;
+        wlInsertAfterSelect.appendChild(opt);
+      });
+
+      wlInsertAfterSelect.value = pendingInsertAfterIndex !== null ? String(pendingInsertAfterIndex) : '';
+    }
+
+    if (wlCancelInsertBtn) {
+      wlCancelInsertBtn.style.display = pendingInsertAfterIndex !== null ? 'inline-block' : 'none';
+    }
+
+    if (wlAddItemBtn) {
+      if (pendingInsertAfterIndex !== null && items[pendingInsertAfterIndex]) {
+        const anchor = items[pendingInsertAfterIndex];
+        wlAddItemBtn.textContent = `📥 確認插入「${anchor.label || anchor.symbol}」下方`;
+      } else {
+        wlAddItemBtn.textContent = '加入自選';
+      }
+    }
+  }
+
+  function startInsertAfterStock(groupId, afterIndex) {
+    const grp = watchlistGroups.find(g => g.id === groupId);
+    if (!grp || !Array.isArray(grp.items) || !grp.items[afterIndex]) return;
+    if (wlTargetGroupSelect) wlTargetGroupSelect.value = grp.id;
+    pendingInsertAfterIndex = afterIndex;
+    syncInsertControls();
+    renderWatchlistManagerModal();
+    if (wlLookupHint) {
+      const anchor = grp.items[afterIndex];
+      wlLookupHint.textContent = `📍 插入模式：將在「${grp.name}」第 ${afterIndex + 1} 檔「${anchor.label || anchor.symbol} (${anchor.symbol})」下方插入股票`;
+    }
+    if (wlAddSymInput) {
+      wlAddSymInput.focus();
+      wlAddSymInput.select();
+    }
+    if (watchlistModal) {
+      watchlistModal.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }
+
   async function autoPreviewSymbolName(forceRefresh = false) {
     if (!wlAddSymInput || !wlAddNameInput) return '';
     const raw = wlAddSymInput.value.trim();
@@ -429,11 +528,11 @@ function initApp() {
     if (foundName) {
       wlAddNameInput.value = foundName;
       if (wlLookupHint) {
-        wlLookupHint.textContent = `✅ 查詢結果：${foundName}（${normSym}）— 不改名可直接按「加入自選」，或自行修改上方名稱後再加入`;
+        wlLookupHint.textContent = `✅ 查詢結果：${foundName}（${normSym}）— 不改名可直接按「${wlAddItemBtn?.textContent || '加入自選'}」，或自行修改上方名稱後再加入`;
       }
     } else {
       if (wlLookupHint) {
-        wlLookupHint.textContent = `⚠️ 查無「${normSym}」名稱，可手動輸入顯示名稱後再按「加入自選」`;
+        wlLookupHint.textContent = `⚠️ 查無「${normSym}」名稱，可手動輸入顯示名稱後再按「${wlAddItemBtn?.textContent || '加入自選'}」`;
       }
     }
     return foundName;
@@ -638,6 +737,7 @@ function initApp() {
     if (prevTarget && watchlistGroups.some(g => g.id === prevTarget)) {
       wlTargetGroupSelect.value = prevTarget;
     }
+    syncInsertControls();
 
     wlGroupsContainer.innerHTML = '';
     watchlistGroups.forEach((grp, gIdx) => {
@@ -691,6 +791,7 @@ function initApp() {
         if (watchlistGroups.length === 0) {
           watchlistGroups.push({ id: 'grp_' + Date.now(), name: '預設自選', items: [] });
         }
+        pendingInsertAfterIndex = null;
         await saveWatchlistGroups();
       };
 
@@ -708,15 +809,20 @@ function initApp() {
         itemsWrap.appendChild(empty);
       } else {
         grp.items.forEach((it, iIdx) => {
+          const isAnchor = wlTargetGroupSelect.value === grp.id && pendingInsertAfterIndex === iIdx;
           const row = document.createElement('div');
           row.className = 'wl-item-row';
+          if (isAnchor) {
+            row.style.outline = '1px solid #ffeb3b';
+            row.style.background = 'rgba(255, 235, 59, 0.08)';
+          }
 
           const left = document.createElement('div');
           left.className = 'wl-item-left';
 
           const badge = document.createElement('span');
           badge.className = 'wl-sym-badge';
-          badge.textContent = it.symbol;
+          badge.textContent = `${iIdx + 1}. ${it.symbol}`;
           badge.title = '點擊立即切換看盤到此標的';
           badge.onclick = () => {
             watchlistBackdrop.classList.remove('open');
@@ -744,6 +850,16 @@ function initApp() {
           const btns = document.createElement('div');
           btns.className = 'wl-item-btns';
 
+          const btnInsertBelow = document.createElement('button');
+          btnInsertBelow.className = 'wl-mini-btn';
+          btnInsertBelow.textContent = isAnchor ? '📍 插入此處下方中' : '＋往下插入';
+          btnInsertBelow.title = `在此檔「${it.label || it.symbol}」下方插入新股票`;
+          if (isAnchor) {
+            btnInsertBelow.style.borderColor = '#ffeb3b';
+            btnInsertBelow.style.color = '#ffeb3b';
+          }
+          btnInsertBelow.onclick = () => startInsertAfterStock(grp.id, iIdx);
+
           const btnUp = document.createElement('button');
           btnUp.className = 'wl-mini-btn';
           btnUp.textContent = '↑';
@@ -751,6 +867,10 @@ function initApp() {
           btnUp.disabled = iIdx === 0;
           btnUp.onclick = async () => {
             [grp.items[iIdx - 1], grp.items[iIdx]] = [grp.items[iIdx], grp.items[iIdx - 1]];
+            if (wlTargetGroupSelect.value === grp.id && pendingInsertAfterIndex !== null) {
+              if (pendingInsertAfterIndex === iIdx) pendingInsertAfterIndex = iIdx - 1;
+              else if (pendingInsertAfterIndex === iIdx - 1) pendingInsertAfterIndex = iIdx;
+            }
             await saveWatchlistGroups();
           };
 
@@ -761,6 +881,10 @@ function initApp() {
           btnDown.disabled = iIdx === grp.items.length - 1;
           btnDown.onclick = async () => {
             [grp.items[iIdx + 1], grp.items[iIdx]] = [grp.items[iIdx], grp.items[iIdx + 1]];
+            if (wlTargetGroupSelect.value === grp.id && pendingInsertAfterIndex !== null) {
+              if (pendingInsertAfterIndex === iIdx) pendingInsertAfterIndex = iIdx + 1;
+              else if (pendingInsertAfterIndex === iIdx + 1) pendingInsertAfterIndex = iIdx;
+            }
             await saveWatchlistGroups();
           };
 
@@ -795,6 +919,7 @@ function initApp() {
               if (!dest || dest.id === grp.id) return;
               const [moved] = grp.items.splice(iIdx, 1);
               dest.items.push(moved);
+              pendingInsertAfterIndex = null;
               await saveWatchlistGroups();
             };
             btns.appendChild(moveSelect);
@@ -805,10 +930,14 @@ function initApp() {
           btnDel.textContent = '移除';
           btnDel.onclick = async () => {
             grp.items.splice(iIdx, 1);
+            if (wlTargetGroupSelect.value === grp.id && pendingInsertAfterIndex !== null) {
+              if (pendingInsertAfterIndex === iIdx) pendingInsertAfterIndex = null;
+              else if (pendingInsertAfterIndex > iIdx) pendingInsertAfterIndex -= 1;
+            }
             await saveWatchlistGroups();
           };
 
-          btns.append(btnUp, btnDown, btnRename, btnDel);
+          btns.append(btnInsertBelow, btnUp, btnDown, btnRename, btnDel);
           row.append(left, btns);
           itemsWrap.appendChild(row);
         });
@@ -4335,6 +4464,29 @@ function initApp() {
   if (wlLookupNameBtn) {
     wlLookupNameBtn.onclick = () => autoPreviewSymbolName(true);
   }
+  if (wlTargetGroupSelect) {
+    wlTargetGroupSelect.onchange = () => {
+      pendingInsertAfterIndex = null;
+      syncInsertControls();
+      renderWatchlistManagerModal();
+    };
+  }
+  if (wlInsertAfterSelect) {
+    wlInsertAfterSelect.onchange = () => {
+      const val = wlInsertAfterSelect.value;
+      pendingInsertAfterIndex = val === '' ? null : Number(val);
+      syncInsertControls();
+      renderWatchlistManagerModal();
+    };
+  }
+  if (wlCancelInsertBtn) {
+    wlCancelInsertBtn.onclick = () => {
+      pendingInsertAfterIndex = null;
+      syncInsertControls();
+      renderWatchlistManagerModal();
+      if (wlLookupHint) wlLookupHint.textContent = '已取消插入模式，將加在目標族群尾端';
+    };
+  }
   if (wlAddGroupBtn && wlNewGroupInput) {
     wlAddGroupBtn.onclick = async () => {
       const name = wlNewGroupInput.value.trim();
@@ -4360,10 +4512,23 @@ function initApp() {
         alert(`${sym} 已存在於「${targetGrp.name}」中。`);
         return;
       }
-      targetGrp.items.push({ symbol: sym, label });
+
+      if (!Array.isArray(targetGrp.items)) targetGrp.items = [];
+      const newEntry = { symbol: sym, label };
+
+      let posDesc = '尾端';
+      if (pendingInsertAfterIndex !== null && pendingInsertAfterIndex >= 0 && pendingInsertAfterIndex < targetGrp.items.length) {
+        const insertPos = pendingInsertAfterIndex + 1;
+        targetGrp.items.splice(insertPos, 0, newEntry);
+        posDesc = `第 ${insertPos} 檔下方`;
+      } else {
+        targetGrp.items.push(newEntry);
+      }
+
+      pendingInsertAfterIndex = null;
       wlAddSymInput.value = '';
       if (wlAddNameInput) wlAddNameInput.value = '';
-      if (wlLookupHint) wlLookupHint.textContent = `✅ 已將「${label} (${sym})」加入「${targetGrp.name}」`;
+      if (wlLookupHint) wlLookupHint.textContent = `✅ 已將「${label} (${sym})」插入「${targetGrp.name}」${posDesc}`;
       await saveWatchlistGroups();
     };
   }
