@@ -65,10 +65,29 @@ function initApp() {
   const wlLookupHint = document.getElementById('wl-lookup-hint');
   const wlGroupsContainer = document.getElementById('watchlist-groups-container');
 
+  // ===== 動態建立「群組快速切換列」 =====
+  let groupSwitcherBar = document.getElementById('group-switcher-bar');
+  if (!groupSwitcherBar && chartsWrapper) {
+    groupSwitcherBar = document.createElement('div');
+    groupSwitcherBar.id = 'group-switcher-bar';
+    Object.assign(groupSwitcherBar.style, {
+      display: 'flex',
+      flexWrap: 'wrap',
+      gap: '6px',
+      alignItems: 'center',
+      padding: '6px 10px',
+      background: '#171c28',
+      borderBottom: '1px solid #2a2e39',
+      fontSize: '12px',
+      zIndex: '20'
+    });
+    chartsWrapper.parentElement?.insertBefore(groupSwitcherBar, chartsWrapper);
+  }
+
   // ===== 動態建立「插入位置」選擇器與「取消插入」按鈕 =====
   let wlInsertAfterSelect = document.getElementById('wl-insert-after-select');
   let wlCancelInsertBtn = document.getElementById('wl-cancel-insert-btn');
-  let pendingInsertAfterIndex = null; // null 表示加在尾端；數字表示插入到該 index 之後 (index + 1)
+  let pendingInsertAfterIndex = null;
 
   if (!wlInsertAfterSelect && wlTargetGroupSelect && wlTargetGroupSelect.parentElement) {
     wlInsertAfterSelect = document.createElement('select');
@@ -204,14 +223,14 @@ function initApp() {
     prevStockBtn.id = 'mobile-prev-stock-btn';
     prevStockBtn.type = 'button';
     prevStockBtn.textContent = '↑ 上一檔';
-    prevStockBtn.title = '上一檔股票或指數';
+    prevStockBtn.title = '上一檔股票或指數（目前群組內）';
     Object.assign(prevStockBtn.style, cycleBtnStyle);
 
     nextStockBtn = document.createElement('button');
     nextStockBtn.id = 'mobile-next-stock-btn';
     nextStockBtn.type = 'button';
     nextStockBtn.textContent = '↓ 下一檔';
-    nextStockBtn.title = '下一檔股票或指數';
+    nextStockBtn.title = '下一檔股票或指數（目前群組內）';
     Object.assign(nextStockBtn.style, cycleBtnStyle);
 
     mobileCycleBar.append(prevStockBtn, nextStockBtn);
@@ -412,7 +431,8 @@ function initApp() {
     statusBadge.textContent = '🏷️ 已回復所有主圖價格標籤位置與顯示';
   }
 
-  // ===== 自訂分類族群、排序、插入、命名自選名單 =====
+  // ===== 自訂分類族群、內建固定非自選群組、排序、插入、命名、群組切換 =====
+  const BUILTIN_GROUP_ID = 'grp_builtin_market';
   const DEFAULT_WATCHLIST_GROUPS = [
     {
       id: 'grp_us_giants',
@@ -437,6 +457,8 @@ function initApp() {
   ];
   const WL_LOCAL_KEY = 'market_watchlist_groups_v1';
   let watchlistGroups = [];
+  let builtinMarketGroup = { id: BUILTIN_GROUP_ID, name: '📊 內建市場標的', isBuiltin: true, items: [] };
+  let activeGroupId = null;
   let watchlistInitialized = false;
   let lookupSeq = 0;
 
@@ -446,6 +468,118 @@ function initApp() {
     if (/^\d{4,6}$/.test(s)) s += '.TW';
     return s;
   };
+
+  function buildBuiltinMarketGroup() {
+    const items = [];
+    const seen = new Set();
+
+    if (symbolSelect) {
+      const optgroups = symbolSelect.querySelectorAll('optgroup');
+      optgroups.forEach(og => {
+        if (og.dataset.customWl === '1' || og.id === 'fav-group') return;
+        const subCategory = og.label || '市場標的';
+        og.querySelectorAll('option').forEach(opt => {
+          if (!opt.value) return;
+          const sym = normalizeSymbolCode(opt.value);
+          if (!sym || seen.has(sym)) return;
+          seen.add(sym);
+          items.push({
+            symbol: sym,
+            label: opt.textContent || sym,
+            category: subCategory
+          });
+        });
+      });
+
+      symbolSelect.querySelectorAll('option').forEach(opt => {
+        if (!opt.value) return;
+        const parentOg = opt.parentElement?.tagName === 'OPTGROUP' ? opt.parentElement : null;
+        if (parentOg?.dataset.customWl === '1' || parentOg?.id === 'fav-group') return;
+        const sym = normalizeSymbolCode(opt.value);
+        if (!sym || seen.has(sym)) return;
+        seen.add(sym);
+        items.push({
+          symbol: sym,
+          label: opt.textContent || sym,
+          category: parentOg?.label || '市場標的'
+        });
+      });
+    }
+
+    builtinMarketGroup = {
+      id: BUILTIN_GROUP_ID,
+      name: '📊 內建市場標的',
+      isBuiltin: true,
+      items
+    };
+  }
+
+  function getAllGroupsIncludingBuiltin() {
+    return [builtinMarketGroup, ...watchlistGroups];
+  }
+
+  function ensureActiveGroupValid() {
+    const allGroups = getAllGroupsIncludingBuiltin();
+    if (!activeGroupId || !allGroups.some(g => g.id === activeGroupId)) {
+      const matched = findWatchlistItem(currentSymbol);
+      activeGroupId = matched ? matched.group.id : BUILTIN_GROUP_ID;
+    }
+  }
+
+  function renderGroupSwitcherBar() {
+    if (!groupSwitcherBar) return;
+    ensureActiveGroupValid();
+    const allGroups = getAllGroupsIncludingBuiltin();
+
+    groupSwitcherBar.innerHTML = '';
+    const titleSpan = document.createElement('span');
+    titleSpan.textContent = '群組畫面：';
+    titleSpan.style.color = '#9598a1';
+    titleSpan.style.fontWeight = '600';
+    groupSwitcherBar.appendChild(titleSpan);
+
+    allGroups.forEach(grp => {
+      const isActive = grp.id === activeGroupId;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = `${grp.name} (${(grp.items || []).length})`;
+      btn.title = `切換到「${grp.name}」並跳至第 1 檔股票`;
+      Object.assign(btn.style, {
+        background: isActive ? '#2962ff' : '#222838',
+        color: isActive ? '#ffffff' : '#d1d4dc',
+        border: isActive ? '1px solid #4d7cff' : '1px solid #363c4e',
+        borderRadius: '5px',
+        padding: '4px 9px',
+        fontSize: '12px',
+        fontWeight: isActive ? '700' : '500',
+        cursor: 'pointer',
+        transition: 'all 0.15s ease'
+      });
+      btn.onclick = () => switchToGroupFirstStock(grp.id);
+      groupSwitcherBar.appendChild(btn);
+    });
+  }
+
+  function switchToGroupFirstStock(groupId) {
+    const allGroups = getAllGroupsIncludingBuiltin();
+    const targetGrp = allGroups.find(g => g.id === groupId);
+    if (!targetGrp) return;
+
+    activeGroupId = targetGrp.id;
+    renderGroupSwitcherBar();
+
+    const firstItem = (targetGrp.items || [])[0];
+    if (!firstItem || !firstItem.symbol) {
+      statusBadge.style.color = '#ffeb3b';
+      statusBadge.textContent = `⚠️ 群組「${targetGrp.name}」目前沒有任何股票`;
+      return;
+    }
+
+    const firstSym = normalizeSymbolCode(firstItem.symbol);
+    statusBadge.style.color = '#90caf9';
+    statusBadge.textContent = `📂 群組「${targetGrp.name}」→ 第 1 檔 ${firstItem.label || firstSym} (${firstSym})`;
+    switchSymbol(firstSym);
+  }
 
   function syncInsertControls() {
     if (!wlTargetGroupSelect) return;
@@ -548,53 +682,26 @@ function initApp() {
     return map;
   }
 
-  function getAllCycleSymbols() {
+  // ===== 上下檔循環範圍：只於目前群組內循環 =====
+  function getCurrentGroupCycleSymbols() {
+    ensureActiveGroupValid();
+    const allGroups = getAllGroupsIncludingBuiltin();
+    const activeGrp = allGroups.find(g => g.id === activeGroupId) || builtinMarketGroup;
     const list = [];
     const seen = new Set();
 
-    const addEntry = (rawSym, rawLabel, groupName) => {
-      const sym = normalizeSymbolCode(rawSym);
+    (activeGrp.items || []).forEach(it => {
+      const sym = normalizeSymbolCode(it.symbol);
       if (!sym || seen.has(sym)) return;
       seen.add(sym);
       list.push({
         symbol: sym,
-        label: rawLabel || sym,
-        groupName: groupName || ''
-      });
-    };
-
-    (watchlistGroups || []).forEach(grp => {
-      (grp.items || []).forEach(it => {
-        addEntry(it.symbol, it.label || it.symbol, grp.name);
+        label: it.label || sym,
+        category: it.category || activeGrp.name
       });
     });
 
-    if (symbolSelect) {
-      const groups = symbolSelect.querySelectorAll('optgroup');
-      if (groups.length) {
-        groups.forEach(og => {
-          if (og.dataset.customWl === '1' || og.id === 'fav-group') return;
-          const gName = og.label || '市場標的';
-          og.querySelectorAll('option').forEach(opt => {
-            if (!opt.value) return;
-            addEntry(opt.value, opt.textContent || opt.value, gName);
-          });
-        });
-      }
-      symbolSelect.querySelectorAll('option').forEach(opt => {
-        if (!opt.value) return;
-        const parentOg = opt.parentElement?.tagName === 'OPTGROUP' ? opt.parentElement : null;
-        if (parentOg?.dataset.customWl === '1' || parentOg?.id === 'fav-group') return;
-        addEntry(opt.value, opt.textContent || opt.value, parentOg?.label || '市場標的');
-      });
-    }
-
-    const curNorm = normalizeSymbolCode(currentSymbol);
-    if (curNorm && !seen.has(curNorm)) {
-      addEntry(curNorm, currentName || curNorm, '目前搜尋');
-    }
-
-    return list;
+    return { group: activeGrp, list };
   }
 
   function cycleTimeframe(delta) {
@@ -613,10 +720,10 @@ function initApp() {
   }
 
   function cycleWatchlistSymbol(delta) {
-    const cycleList = getAllCycleSymbols();
+    const { group: activeGrp, list: cycleList } = getCurrentGroupCycleSymbols();
     if (!cycleList.length) {
       statusBadge.style.color = '#ffeb3b';
-      statusBadge.textContent = '⚠️ 目前沒有可循環切換的股票或指數';
+      statusBadge.textContent = `⚠️ 群組「${activeGrp.name}」目前沒有可循環切換的股票`;
       return;
     }
 
@@ -629,7 +736,7 @@ function initApp() {
     const dirLabel = delta > 0 ? '下一檔' : '上一檔';
 
     statusBadge.style.color = '#90caf9';
-    statusBadge.textContent = `${dirLabel} [${nextIdx + 1}/${cycleList.length}] ${nextItem.label} (${TF_NAMES[currentInterval] || currentInterval})`;
+    statusBadge.textContent = `[${activeGrp.name}] ${dirLabel} [${nextIdx + 1}/${cycleList.length}] ${nextItem.label} (${TF_NAMES[currentInterval] || currentInterval})`;
     switchSymbol(nextItem.symbol);
   }
 
@@ -672,6 +779,7 @@ function initApp() {
     favMap = getFlatFavMap();
     saveLocalWatchlist();
     renderWatchlistDropdown();
+    renderGroupSwitcherBar();
     if (watchlistBackdrop?.classList.contains('open')) {
       renderWatchlistManagerModal();
     }
@@ -740,6 +848,52 @@ function initApp() {
     syncInsertControls();
 
     wlGroupsContainer.innerHTML = '';
+
+    // 1. 固定渲染內建非自選群組（保留原始分類顯示）
+    const builtinCard = document.createElement('div');
+    builtinCard.className = 'wl-group-card';
+    const bHead = document.createElement('div');
+    bHead.className = 'wl-group-head';
+    const bTitle = document.createElement('div');
+    bTitle.className = 'wl-group-title';
+    bTitle.textContent = `${builtinMarketGroup.name}（固定內建 · ${(builtinMarketGroup.items || []).length}）`;
+    const bSwitchBtn = document.createElement('button');
+    bSwitchBtn.className = 'wl-mini-btn';
+    bSwitchBtn.textContent = '▶ 切至此群組第1檔';
+    bSwitchBtn.onclick = () => {
+      watchlistBackdrop.classList.remove('open');
+      switchToGroupFirstStock(BUILTIN_GROUP_ID);
+    };
+    bHead.append(bTitle, bSwitchBtn);
+    builtinCard.appendChild(bHead);
+
+    const bItemsWrap = document.createElement('div');
+    bItemsWrap.className = 'wl-items';
+    (builtinMarketGroup.items || []).forEach((it, iIdx) => {
+      const row = document.createElement('div');
+      row.className = 'wl-item-row';
+      const left = document.createElement('div');
+      left.className = 'wl-item-left';
+      const badge = document.createElement('span');
+      badge.className = 'wl-sym-badge';
+      badge.textContent = `${iIdx + 1}. ${it.symbol}`;
+      badge.onclick = () => {
+        activeGroupId = BUILTIN_GROUP_ID;
+        renderGroupSwitcherBar();
+        watchlistBackdrop.classList.remove('open');
+        switchSymbol(it.symbol);
+      };
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'wl-name-text';
+      nameSpan.textContent = `${it.label || it.symbol}  [${it.category || '市場標的'}]`;
+      left.append(badge, nameSpan);
+      row.appendChild(left);
+      bItemsWrap.appendChild(row);
+    });
+    builtinCard.appendChild(bItemsWrap);
+    wlGroupsContainer.appendChild(builtinCard);
+
+    // 2. 渲染使用者自建/自選群組
     watchlistGroups.forEach((grp, gIdx) => {
       const card = document.createElement('div');
       card.className = 'wl-group-card';
@@ -753,6 +907,14 @@ function initApp() {
 
       const actions = document.createElement('div');
       actions.className = 'wl-group-actions';
+
+      const btnSwitchGrp = document.createElement('button');
+      btnSwitchGrp.className = 'wl-mini-btn';
+      btnSwitchGrp.textContent = '▶ 切至此群組第1檔';
+      btnSwitchGrp.onclick = () => {
+        watchlistBackdrop.classList.remove('open');
+        switchToGroupFirstStock(grp.id);
+      };
 
       const btnUpGrp = document.createElement('button');
       btnUpGrp.className = 'wl-mini-btn';
@@ -791,11 +953,12 @@ function initApp() {
         if (watchlistGroups.length === 0) {
           watchlistGroups.push({ id: 'grp_' + Date.now(), name: '預設自選', items: [] });
         }
+        if (activeGroupId === grp.id) activeGroupId = BUILTIN_GROUP_ID;
         pendingInsertAfterIndex = null;
         await saveWatchlistGroups();
       };
 
-      actions.append(btnUpGrp, btnDownGrp, btnRenameGrp, btnDelGrp);
+      actions.append(btnSwitchGrp, btnUpGrp, btnDownGrp, btnRenameGrp, btnDelGrp);
       head.append(titleBox, actions);
       card.appendChild(head);
 
@@ -825,6 +988,8 @@ function initApp() {
           badge.textContent = `${iIdx + 1}. ${it.symbol}`;
           badge.title = '點擊立即切換看盤到此標的';
           badge.onclick = () => {
+            activeGroupId = grp.id;
+            renderGroupSwitcherBar();
             watchlistBackdrop.classList.remove('open');
             switchSymbol(it.symbol);
           };
@@ -976,8 +1141,10 @@ function initApp() {
   } catch (e) {
     watchlistGroups = cloneDefaultWatchlist();
   }
+  buildBuiltinMarketGroup();
   favMap = getFlatFavMap();
   renderWatchlistDropdown();
+  renderGroupSwitcherBar();
 
   const isMobile = () => window.innerWidth <= 768;
   const getPriceScaleWidth = () => (isMobile() ? 58 : 80);
@@ -2175,7 +2342,6 @@ function initApp() {
     const plotW = chartContainer.clientWidth - getPriceScaleWidth();
     if (mx < 0 || mx > plotW) return null;
 
-    // 1. 優先偵測主圖價格標籤（切線起終價、量測起終價/差值、四方形倍數/1/2價格、現價/最高/最低價）
     for (let i = cloudShapes.length - 1; i >= 0; i--) {
       const s = cloudShapes[i];
       if (s.type === 'rect') {
@@ -2217,7 +2383,6 @@ function initApp() {
       }
     }
 
-    // 現價 / 最高 / 最低價標籤命中偵測
     for (const mKey of ['current', 'high', 'low']) {
       const mr = lastRenderedMarkerRects[mKey];
       if (mr && mx >= mr.x - 4 && mx <= mr.x + mr.w + 4 && my >= mr.y - 4 && my <= mr.y + mr.h + 4) {
@@ -2228,7 +2393,6 @@ function initApp() {
       }
     }
 
-    // 2. 偵測四方形(倍數)內部的各倍率虛線（可單獨選取/移除該條線，不影響數字）
     for (let i = cloudShapes.length - 1; i >= 0; i--) {
       const s = cloudShapes[i];
       if (s.type === 'rect') {
@@ -2245,7 +2409,6 @@ function initApp() {
       }
     }
 
-    // 3. 已選取圖形的端點與邊線縮放控制
     if (selectedTarget?.kind === 'shape' && !selectedTarget.subPart) {
       const idx = selectedTarget.index;
       const s = cloudShapes[idx];
@@ -2271,7 +2434,6 @@ function initApp() {
       }
     }
 
-    // 4. 圖形本體命中偵測
     for (let i = cloudShapes.length - 1; i >= 0; i--) {
       const s = cloudShapes[i];
       if (s.type === 'vline') {
@@ -2321,7 +2483,6 @@ function initApp() {
       }
     }
 
-    // 5. 水平切線命中偵測
     for (let i = cloudLines.length - 1; i >= 0; i--) {
       const ly = candleSeries.priceToCoordinate(cloudLines[i].price);
       if (ly !== null && Math.abs(my - ly) <= lineTol) {
@@ -3099,7 +3260,6 @@ function initApp() {
     }
   });
 
-  // ===== 手機觸控：連點兩次解鎖選擇、移動或改變形狀 =====
   chartContainer.addEventListener('touchstart', e => {
     if (isDrawMode || isPaneResizing || e.touches.length !== 1) return;
     const t = e.touches[0];
@@ -3949,6 +4109,7 @@ function initApp() {
       favMap = getFlatFavMap();
       saveLocalWatchlist();
       renderWatchlistDropdown();
+      renderGroupSwitcherBar();
       if (watchlistBackdrop?.classList.contains('open')) {
         renderWatchlistManagerModal();
       }
@@ -4056,6 +4217,15 @@ function initApp() {
         lastCandles = window.MarketAPI.normalizeCandlesForInterval(res.data, intv);
         const customMatch = findWatchlistItem(currentSymbol);
         currentName = customMatch?.item?.label || await window.MarketAPI.fetchChineseName(currentSymbol, symbolSelect, favMap);
+
+        // 若目前選定群組不包含此標的，自動對齊到該標的所屬群組（未在自選則歸於內建群組）
+        const curGroupItems = (getAllGroupsIncludingBuiltin().find(g => g.id === activeGroupId)?.items || []);
+        const inActiveGroup = curGroupItems.some(it => normalizeSymbolCode(it.symbol) === normalizeSymbolCode(currentSymbol));
+        if (!inActiveGroup) {
+          activeGroupId = customMatch ? customMatch.group.id : BUILTIN_GROUP_ID;
+          renderGroupSwitcherBar();
+        }
+
         if (symbolSelect.querySelector(`option[value="${currentSymbol}"]`)) {
           symbolSelect.value = currentSymbol;
         }
@@ -4533,7 +4703,17 @@ function initApp() {
     };
   }
 
-  symbolSelect.onchange = e => switchSymbol(e.target.value);
+  symbolSelect.onchange = e => {
+    const val = normalizeSymbolCode(e.target.value);
+    const inActive = (getAllGroupsIncludingBuiltin().find(g => g.id === activeGroupId)?.items || [])
+      .some(it => normalizeSymbolCode(it.symbol) === val);
+    if (!inActive) {
+      const wlMatch = findWatchlistItem(val);
+      activeGroupId = wlMatch ? wlMatch.group.id : BUILTIN_GROUP_ID;
+      renderGroupSwitcherBar();
+    }
+    switchSymbol(e.target.value);
+  };
   intervalSelect.onchange = e => {
     currentInterval = e.target.value;
     switchSymbol(currentSymbol);
