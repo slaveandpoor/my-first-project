@@ -7,8 +7,29 @@
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body { width: 100vw; height: 100dvh; overflow: hidden; background: #131722; color: #d1d4dc; font-family: sans-serif; display: flex; flex-direction: column; }
-    header { flex: 0 0 auto; min-height: 46px; display: flex; align-items: center; justify-content: space-between; padding: 4px 10px; background: #1e222d; border-bottom: 1px solid #2a2e39; gap: 6px; overflow: hidden; }
-    .group { display: flex; align-items: center; gap: 5px; flex-wrap: nowrap; min-width: 0; }
+    header {
+      flex: 0 0 auto;
+      min-height: 46px;
+      display: flex;
+      align-items: center;
+      justify-content: flex-start;
+      padding: 4px 10px;
+      background: #1e222d;
+      border-bottom: 1px solid #2a2e39;
+      gap: 10px;
+      overflow-x: auto;
+      overflow-y: hidden;
+      cursor: grab;
+      scrollbar-width: thin;
+      scrollbar-color: #3c4252 #1e222d;
+    }
+    header.dragging-pan { cursor: grabbing; user-select: none; }
+    header::-webkit-scrollbar { height: 5px; }
+    header::-webkit-scrollbar-track { background: #1e222d; }
+    header::-webkit-scrollbar-thumb { background: #3c4252; border-radius: 3px; }
+    header::-webkit-scrollbar-thumb:hover { background: #4e566b; }
+    .group { display: flex; align-items: center; gap: 5px; flex-wrap: nowrap; flex: 0 0 auto; min-width: 0; }
+    .group > * { flex: 0 0 auto; }
     h1 { font-size: 14px; color: #fff; white-space: nowrap; }
     #status-badge { font-size: 12px; padding: 3px 8px; border-radius: 4px; background: #2a2e39; color: #4caf50; max-width: 210px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     select, input, button { background: #2a2e39; color: #d1d4dc; border: 1px solid #363a45; padding: 3px 6px; border-radius: 4px; font-size: 12px; white-space: nowrap; }
@@ -335,7 +356,7 @@
   </style>
 </head>
 <body>
-  <header>
+  <header id="main-toolbar">
     <div class="group">
       <h1>📈 全球看盤</h1>
       <select id="symbol-select">
@@ -484,6 +505,59 @@
     </div>
   </div>
 
+  <script>
+    (() => {
+      const toolbar = document.getElementById('main-toolbar');
+      if (!toolbar) return;
+
+      const isDesktopView = () => window.matchMedia('(min-width: 769px)').matches;
+      const isInteractiveControl = el =>
+        Boolean(el && el.closest('button, input, select, textarea, label'));
+
+      let isPanning = false;
+      let startX = 0;
+      let startScrollLeft = 0;
+      let movedDuringDrag = false;
+
+      toolbar.addEventListener('mousedown', e => {
+        if (!isDesktopView() || e.button !== 0 || isInteractiveControl(e.target)) return;
+        isPanning = true;
+        movedDuringDrag = false;
+        startX = e.clientX;
+        startScrollLeft = toolbar.scrollLeft;
+        toolbar.classList.add('dragging-pan');
+      });
+
+      window.addEventListener('mousemove', e => {
+        if (!isPanning) return;
+        const dx = e.clientX - startX;
+        if (Math.abs(dx) > 3) movedDuringDrag = true;
+        toolbar.scrollLeft = startScrollLeft - dx;
+      });
+
+      window.addEventListener('mouseup', () => {
+        if (!isPanning) return;
+        isPanning = false;
+        toolbar.classList.remove('dragging-pan');
+        if (movedDuringDrag) {
+          const preventOnce = ev => {
+            ev.preventDefault();
+            ev.stopPropagation();
+          };
+          toolbar.addEventListener('click', preventOnce, { capture: true, once: true });
+          setTimeout(() => toolbar.removeEventListener('click', preventOnce, { capture: true }), 50);
+        }
+      });
+
+      toolbar.addEventListener('wheel', e => {
+        if (!isDesktopView() || toolbar.scrollWidth <= toolbar.clientWidth) return;
+        if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+          toolbar.scrollLeft += e.deltaY;
+          e.preventDefault();
+        }
+      }, { passive: false });
+    })();
+  </script>
   <script src="./data.js?v=58"></script>
   <script src="./app.js?v=58"></script>
 </body>
