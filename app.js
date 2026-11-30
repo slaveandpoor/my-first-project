@@ -79,8 +79,9 @@ function initApp() {
   const noteCancelBtn = document.getElementById('note-cancel-btn');
   const noteConfirmBtn = document.getElementById('note-confirm-btn');
 
-  // ===== 一鍵回標準位置與大小按鈕 =====
+  // ===== 一鍵回標準位置與大小按鈕 + 回復標籤按鈕 =====
   let resetViewBtn = document.getElementById('reset-view-btn');
+  let restoreLabelsBtn = document.getElementById('restore-labels-btn');
   if (!resetViewBtn && chartsWrapper) {
     resetViewBtn = document.createElement('button');
     resetViewBtn.id = 'reset-view-btn';
@@ -103,6 +104,30 @@ function initApp() {
       boxShadow: '0 2px 8px rgba(0,0,0,0.35)'
     });
     document.body.appendChild(resetViewBtn);
+  }
+
+  if (!restoreLabelsBtn && chartsWrapper) {
+    restoreLabelsBtn = document.createElement('button');
+    restoreLabelsBtn.id = 'restore-labels-btn';
+    restoreLabelsBtn.type = 'button';
+    restoreLabelsBtn.textContent = '🏷️ 回復標籤';
+    restoreLabelsBtn.title = '回復所有被移動或刪除的價格/切線/現價/高低價標籤';
+    Object.assign(restoreLabelsBtn.style, {
+      position: 'fixed',
+      right: '176px',
+      bottom: '34px',
+      zIndex: '35',
+      background: 'rgba(26, 31, 46, 0.92)',
+      color: '#ffeb3b',
+      border: '1px solid #4a5268',
+      borderRadius: '6px',
+      padding: '5px 10px',
+      fontSize: '12px',
+      fontWeight: '600',
+      cursor: 'pointer',
+      boxShadow: '0 2px 8px rgba(0,0,0,0.35)'
+    });
+    document.body.appendChild(restoreLabelsBtn);
   }
 
   // ===== 手機上下檔快捷切換按鈕（最左且往上避開日期） =====
@@ -217,8 +242,132 @@ function initApp() {
     const rawShapes = Array.isArray(data?.shapes) ? data.shapes : [];
     const lines = rawLines.filter(item => !item.interval || item.interval === intv);
     const shapes = rawShapes.filter(item => !item.interval || item.interval === intv);
-    return { lines, shapes };
+    const markerLabels = (data?.markerLabels && typeof data.markerLabels === 'object')
+      ? JSON.parse(JSON.stringify(data.markerLabels))
+      : {};
+    return { lines, shapes, markerLabels };
   };
+
+  // ===== 撤銷 / 回復快照紀錄（支援移動與刪除回復） =====
+  let undoStack = [];
+  let markerLabelsState = {};
+  let lastRenderedMarkerRects = { high: null, low: null, current: null };
+
+  function getDefaultMarkerLabels() {
+    return {
+      high: { hidden: false, pos: null },
+      low: { hidden: false, pos: null },
+      current: { hidden: false, pos: null }
+    };
+  }
+
+  function getMarkerCfg(key) {
+    const def = getDefaultMarkerLabels()[key];
+    const cur = markerLabelsState?.[key] || {};
+    return {
+      hidden: Boolean(cur.hidden),
+      pos: cur.pos && cur.pos.price != null ? { ...cur.pos } : null,
+      ...def,
+      ...(cur.hidden !== undefined ? { hidden: Boolean(cur.hidden) } : {}),
+      ...(cur.pos && cur.pos.price != null ? { pos: { ...cur.pos } } : {})
+    };
+  }
+
+  function captureSnapshot() {
+    return {
+      lines: JSON.parse(JSON.stringify(cloudLines)),
+      shapes: JSON.parse(JSON.stringify(cloudShapes)),
+      markerLabels: JSON.parse(JSON.stringify(markerLabelsState || {}))
+    };
+  }
+
+  function pushUndoSnapshot() {
+    undoStack.push(captureSnapshot());
+    if (undoStack.length > 30) undoStack.shift();
+  }
+
+  async function persistCurrentDrawingsAndLabels() {
+    const docRef = getDrawDocRef(currentSymbol, currentInterval);
+    await docRef.set({
+      interval: currentInterval,
+      lines: cloudLines,
+      shapes: cloudShapes,
+      markerLabels: markerLabelsState
+    }, { merge: true });
+  }
+
+  async function undoLastAction() {
+    if (!undoStack.length) {
+      statusBadge.style.color = '#90caf9';
+      statusBadge.textContent = 'ℹ️ 目前沒有可回復的操作紀錄';
+      return;
+    }
+    const snap = undoStack.pop();
+    cloudLines = JSON.parse(JSON.stringify(snap.lines || []));
+    cloudShapes = JSON.parse(JSON.stringify(snap.shapes || []));
+    markerLabelsState = JSON.parse(JSON.stringify(snap.markerLabels || {}));
+    selectedTarget = null;
+    hoveredTarget = null;
+    mobileArmedTarget = null;
+    deleteSelectedBtn.disabled = true;
+
+    priceLines.forEach(l => candleSeries.removePriceLine(l));
+    priceLines = [];
+    cloudLines.forEach(item => priceLines.push(candleSeries.createPriceLine({
+      price: item.price,
+      color: item.color || '#2962ff',
+      lineWidth: Math.min(4, Number(item.lineWidth) || 2),
+      axisLabelVisible: true,
+      title: '雲端線'
+    })));
+    syncPriceLinesStyle();
+    renderDrawings();
+    renderDrawingsList();
+    updateStatusText();
+    await persistCurrentDrawingsAndLabels();
+    statusBadge.style.color = '#90caf9';
+    statusBadge.textContent = '↩️ 已回復上一步操作';
+  }
+
+  async function restoreAllLabelsAndParts() {
+    pushUndoSnapshot();
+    markerLabelsState = getDefaultMarkerLabels();
+    cloudShapes = cloudShapes.map(s => {
+      const copy = JSON.parse(JSON.stringify(s));
+      copy.interval = currentInterval;
+      delete copy.p1LabelPos;
+      delete copy.p2LabelPos;
+      delete copy.p1LabelHidden;
+      delete copy.p2LabelHidden;
+      delete copy.vlineLabelPos;
+      delete copy.vlineLabelHidden;
+      delete copy.labelPos;
+      delete copy.labelHidden;
+      delete copy.midPricePos;
+      if (copy.type === 'box') {
+        copy.showMidLine = true;
+      }
+      if (copy.type === 'rect') {
+        ensureRectRatioConfigs(copy);
+        copy.ratioConfigs.forEach(cfg => {
+          cfg.showLine = true;
+          cfg.showLabel = true;
+          cfg.labelPos = null;
+        });
+      }
+      return copy;
+    });
+    selectedTarget = null;
+    hoveredTarget = null;
+    mobileArmedTarget = null;
+    deleteSelectedBtn.disabled = true;
+    renderDrawings();
+    renderDrawingsList();
+    updateStatusText();
+    await persistCurrentDrawingsAndLabels();
+    statusBadge.style.color = '#ffeb3b';
+    statusBadge.textContent = '🏷️ 已回復所有標籤位置與顯示';
+  }
 
   // ===== 自訂分類族群、排序、命名自選名單 =====
   const DEFAULT_WATCHLIST_GROUPS = [
@@ -708,6 +857,134 @@ function initApp() {
     return (!Number.isNaN(w) && w >= 1 && w <= 10) ? w : 2;
   }
 
+  // ===== 切線 / 量測 / 垂直線 各標籤幾何輔助 =====
+  function makeBoxRect(centerX, centerY, text, isBadge = false) {
+    drawCtx.save();
+    drawCtx.font = isMobile() ? 'bold 10px sans-serif' : 'bold 11px sans-serif';
+    const padX = isBadge ? 6 : 5;
+    const h = isBadge ? 17 : 15;
+    const w = drawCtx.measureText(text).width + padX * 2;
+    drawCtx.restore();
+    return {
+      x: centerX - w / 2,
+      y: centerY - h / 2,
+      w,
+      h,
+      centerX,
+      centerY,
+      text
+    };
+  }
+
+  function getShapeLabelBoxes(shape) {
+    const boxes = [];
+    if (!shape) return boxes;
+
+    if (shape.type === 'vline') {
+      if (shape.vlineLabelHidden) return boxes;
+      const p1 = pointToPixel(shape.p1);
+      if (p1) {
+        const h = chartContainer.clientHeight;
+        const label = shape.p1.time ? fmtTime(shape.p1.time) : `idx:${Math.round(shape.p1.logical)}`;
+        let cx = p1.x + 4 + 36;
+        let cy = h - 18;
+        if (shape.vlineLabelPos && shape.vlineLabelPos.price != null) {
+          const customPx = pointToPixel(shape.vlineLabelPos);
+          if (customPx) {
+            cx = customPx.x;
+            cy = customPx.y;
+          }
+        }
+        const rect = makeBoxRect(cx, cy, label, true);
+        boxes.push({ subPart: 'vlineLabel', rect, text: label });
+      }
+      return boxes;
+    }
+
+    if (shape.type === 'trend' || shape.type === 'ray') {
+      const p1 = pointToPixel(shape.p1);
+      const p2 = pointToPixel(shape.p2);
+      if (p1 && !shape.p1LabelHidden) {
+        const t1 = `${shape.p1.price}`;
+        let cx1 = p1.x + 6 + 24;
+        let cy1 = p1.y - 10;
+        if (shape.p1LabelPos && shape.p1LabelPos.price != null) {
+          const customPx = pointToPixel(shape.p1LabelPos);
+          if (customPx) { cx1 = customPx.x; cy1 = customPx.y; }
+        }
+        boxes.push({ subPart: 'p1Label', rect: makeBoxRect(cx1, cy1, t1, true), text: t1 });
+      }
+      if (p2 && !shape.p2LabelHidden) {
+        const t2 = `${shape.p2.price}`;
+        let cx2 = p2.x + 6 + 24;
+        let cy2 = p2.y - 10;
+        if (shape.p2LabelPos && shape.p2LabelPos.price != null) {
+          const customPx = pointToPixel(shape.p2LabelPos);
+          if (customPx) { cx2 = customPx.x; cy2 = customPx.y; }
+        }
+        boxes.push({ subPart: 'p2Label', rect: makeBoxRect(cx2, cy2, t2, true), text: t2 });
+      }
+      return boxes;
+    }
+
+    if (shape.type === 'rect') {
+      const p1 = pointToPixel(shape.p1);
+      const p2 = pointToPixel(shape.p2);
+      if (p1 && p2) {
+        const left = Math.min(p1.x, p2.x);
+        if (!shape.p1LabelHidden) {
+          const t1 = `起 ${shape.p1.price}`;
+          let cx1 = left + 4 + 32;
+          let cy1 = p1.y - 9;
+          if (shape.p1LabelPos && shape.p1LabelPos.price != null) {
+            const customPx = pointToPixel(shape.p1LabelPos);
+            if (customPx) { cx1 = customPx.x; cy1 = customPx.y; }
+          }
+          boxes.push({ subPart: 'p1Label', rect: makeBoxRect(cx1, cy1, t1, true), text: t1 });
+        }
+        if (!shape.p2LabelHidden) {
+          const t2 = `終 ${shape.p2.price}`;
+          let cx2 = left + 4 + 32;
+          let cy2 = p2.y + 9;
+          if (shape.p2LabelPos && shape.p2LabelPos.price != null) {
+            const customPx = pointToPixel(shape.p2LabelPos);
+            if (customPx) { cx2 = customPx.x; cy2 = customPx.y; }
+          }
+          boxes.push({ subPart: 'p2Label', rect: makeBoxRect(cx2, cy2, t2, true), text: t2 });
+        }
+      }
+      return boxes;
+    }
+
+    if (shape.type === 'measure') {
+      const p1 = pointToPixel(shape.p1);
+      const p2 = pointToPixel(shape.p2);
+      if (p1 && !shape.p1LabelHidden) {
+        const t1 = `起 ${shape.p1.price}`;
+        let cx1 = p1.x + 6 + 32;
+        let cy1 = p1.y + 11;
+        if (shape.p1LabelPos && shape.p1LabelPos.price != null) {
+          const customPx = pointToPixel(shape.p1LabelPos);
+          if (customPx) { cx1 = customPx.x; cy1 = customPx.y; }
+        }
+        boxes.push({ subPart: 'p1Label', rect: makeBoxRect(cx1, cy1, t1, true), text: t1 });
+      }
+      if (p2 && !shape.p2LabelHidden) {
+        const t2 = `終 ${shape.p2.price}`;
+        let cx2 = p2.x + 6 + 32;
+        let cy2 = p2.y + 11;
+        if (shape.p2LabelPos && shape.p2LabelPos.price != null) {
+          const customPx = pointToPixel(shape.p2LabelPos);
+          if (customPx) { cx2 = customPx.x; cy2 = customPx.y; }
+        }
+        boxes.push({ subPart: 'p2Label', rect: makeBoxRect(cx2, cy2, t2, true), text: t2 });
+      }
+      return boxes;
+    }
+
+    return boxes;
+  }
+
   // ===== 四方形(倍數) 各倍率線與標籤幾何及顯示設定 =====
   const RECT_RATIO_PALETTE = ['#ffeb3b', '#00e5ff', '#ff9800', '#e040fb', '#69f0ae', '#ff5252'];
   function getRectRatioColor(boxColor, ratioIndex) {
@@ -878,6 +1155,7 @@ function initApp() {
   }
 
   function getMeasureLabelBoxRect(shape) {
+    if (shape?.labelHidden) return null;
     const lp = pointToPixel(getMeasureLabelPoint(shape));
     if (!lp) return null;
     const stats = calcStartToTargetStats(shape.p1, shape.p2);
@@ -934,6 +1212,7 @@ function initApp() {
     const state = { ...noteModalState };
     closeNoteModal();
 
+    pushUndoSnapshot();
     const docRef = getDrawDocRef(currentSymbol, currentInterval);
 
     if (state.mode === 'create') {
@@ -1071,6 +1350,9 @@ function initApp() {
 
   if (resetViewBtn) {
     resetViewBtn.onclick = () => resetToStandardView();
+  }
+  if (restoreLabelsBtn) {
+    restoreLabelsBtn.onclick = () => restoreAllLabelsAndParts();
   }
 
   // ===== 手機主圖上下平移支援 =====
@@ -1777,7 +2059,7 @@ function initApp() {
     const plotW = chartContainer.clientWidth - getPriceScaleWidth();
     if (mx < 0 || mx > plotW) return null;
 
-    // 1. 優先偵測獨立標籤（四方形倍數數字、純四方形 1/2 價格、量測標籤）
+    // 1. 優先偵測獨立標籤（切線端點/線條/量測/四方形倍數/1/2價格/現價/最高/最低價）
     for (let i = cloudShapes.length - 1; i >= 0; i--) {
       const s = cloudShapes[i];
       if (s.type === 'rect') {
@@ -1803,8 +2085,30 @@ function initApp() {
       if (s.type === 'measure') {
         const box = getMeasureLabelBoxRect(s);
         if (box && mx >= box.x - 4 && mx <= box.x + box.w + 4 && my >= box.y - 4 && my <= box.y + box.h + 4) {
-          return { target: { kind: 'shape', index: i }, mode: 'label' };
+          return { target: { kind: 'shape', index: i, subPart: 'measureLabel' }, mode: 'label' };
         }
+      }
+      const shapeBoxes = getShapeLabelBoxes(s);
+      for (let b = shapeBoxes.length - 1; b >= 0; b--) {
+        const sb = shapeBoxes[b];
+        const r = sb.rect;
+        if (r && mx >= r.x - 4 && mx <= r.x + r.w + 4 && my >= r.y - 4 && my <= r.y + r.h + 4) {
+          return {
+            target: { kind: 'shape', index: i, subPart: sb.subPart },
+            mode: sb.subPart
+          };
+        }
+      }
+    }
+
+    // 現價 / 最高 / 最低價標籤命中偵測
+    for (const mKey of ['current', 'high', 'low']) {
+      const mr = lastRenderedMarkerRects[mKey];
+      if (mr && mx >= mr.x - 4 && mx <= mr.x + mr.w + 4 && my >= mr.y - 4 && my <= mr.y + mr.h + 4) {
+        return {
+          target: { kind: 'marker', markerKey: mKey },
+          mode: `marker_${mKey}`
+        };
       }
     }
 
@@ -1914,6 +2218,7 @@ function initApp() {
 
   function getTargetKey(target) {
     if (!target) return '';
+    if (target.kind === 'marker') return `marker:${target.markerKey}`;
     return `${target.kind}:${target.index}:${target.subPart || ''}:${target.ratioIdx ?? ''}`;
   }
 
@@ -1923,12 +2228,14 @@ function initApp() {
   }
 
   function isSameTarget(a, b) {
-    if (!a || !b || a.kind !== b.kind || a.index !== b.index) return false;
+    if (!a || !b || a.kind !== b.kind) return false;
+    if (a.kind === 'marker') return a.markerKey === b.markerKey;
+    if (a.index !== b.index) return false;
     return (a.subPart || null) === (b.subPart || null) && (a.ratioIdx ?? null) === (b.ratioIdx ?? null);
   }
 
   function isSameShapeOrLine(a, b) {
-    return a && b && a.kind === b.kind && a.index === b.index;
+    return a && b && a.kind === b.kind && a.kind !== 'marker' && a.index === b.index;
   }
 
   function drawTag(text, x, y, color, align = 'left', isMovableBadge = false, isHighlighted = false) {
@@ -1947,6 +2254,14 @@ function initApp() {
     drawCtx.textBaseline = 'middle';
     drawCtx.fillText(text, drawX + padX, y);
     drawCtx.restore();
+    return {
+      x: drawX,
+      y: y - h / 2,
+      w,
+      h,
+      centerX: drawX + w / 2,
+      centerY: y
+    };
   }
 
   function drawHandle(pt, color) {
@@ -1965,6 +2280,7 @@ function initApp() {
   function drawSingleShape(shape, isPreview = false, highlightState = {}) {
     const isShapeHighlighted = Boolean(highlightState.shape);
     const isMidPriceHighlighted = Boolean(highlightState.midPrice);
+    const hlSubParts = highlightState.subParts || new Set();
     const hlRatioLineSet = highlightState.ratioLines || new Set();
     const hlRatioLabelSet = highlightState.ratioLabels || new Set();
     const color = shape.color || '#2962ff';
@@ -1993,8 +2309,11 @@ function initApp() {
         drawCtx.stroke();
         drawCtx.setLineDash([]);
         drawCtx.shadowBlur = 0;
-        const label = shape.p1.time ? fmtTime(shape.p1.time) : `idx:${Math.round(shape.p1.logical)}`;
-        drawTag(label, p1.x + 4, h - 18, color, 'left');
+        const boxes = getShapeLabelBoxes(shape);
+        const vb = boxes.find(b => b.subPart === 'vlineLabel');
+        if (vb) {
+          drawTag(vb.text, vb.rect.centerX, vb.rect.centerY, color, 'center', true, isShapeHighlighted || hlSubParts.has('vlineLabel'));
+        }
         if (isShapeHighlighted) drawHandle({ x: p1.x, y: h / 2 }, color);
       }
     } else if (shape.type === 'trend' || shape.type === 'ray') {
@@ -2034,8 +2353,10 @@ function initApp() {
             drawCtx.stroke();
           }
         });
-        drawTag(`${shape.p1.price}`, p1.x + 6, p1.y - 10, color);
-        drawTag(`${shape.p2.price}`, p2.x + 6, p2.y - 10, color);
+        const boxes = getShapeLabelBoxes(shape);
+        boxes.forEach(b => {
+          drawTag(b.text, b.rect.centerX, b.rect.centerY, color, 'center', true, isShapeHighlighted || hlSubParts.has(b.subPart));
+        });
       }
     } else if (shape.type === 'measure') {
       const p1 = pointToPixel(shape.p1);
@@ -2066,11 +2387,13 @@ function initApp() {
         const stats = calcStartToTargetStats(shape.p1, shape.p2);
         const summaryLabel = `${stats.pctDisplay} | 差 ${stats.diffStr}`;
         const labelPt = pointToPixel(getMeasureLabelPoint(shape));
-        if (labelPt) {
-          drawTag(summaryLabel, labelPt.x, labelPt.y, color, 'center', true, isShapeHighlighted);
+        if (labelPt && !shape.labelHidden) {
+          drawTag(summaryLabel, labelPt.x, labelPt.y, color, 'center', true, isShapeHighlighted || hlSubParts.has('measureLabel'));
         }
-        drawTag(`起 ${shape.p1.price}`, p1.x + 6, p1.y + 11, color);
-        drawTag(`終 ${shape.p2.price}`, p2.x + 6, p2.y + 11, color);
+        const boxes = getShapeLabelBoxes(shape);
+        boxes.forEach(b => {
+          drawTag(b.text, b.rect.centerX, b.rect.centerY, color, 'center', true, isShapeHighlighted || hlSubParts.has(b.subPart));
+        });
 
         if (isShapeHighlighted) {
           drawHandle(p1, color);
@@ -2167,8 +2490,10 @@ function initApp() {
 
         drawCtx.setLineDash([]);
         drawCtx.shadowBlur = 0;
-        drawTag(`起 ${shape.p1.price}`, left + 4, p1.y - 9, color);
-        drawTag(`終 ${shape.p2.price}`, left + 4, p2.y + 9, color);
+        const boxes = getShapeLabelBoxes(shape);
+        boxes.forEach(b => {
+          drawTag(b.text, b.rect.centerX, b.rect.centerY, color, 'center', true, isShapeHighlighted || hlSubParts.has(b.subPart));
+        });
 
         const ratioItems = getRectRatioItems(shape);
         ratioItems.forEach(it => {
@@ -2269,6 +2594,7 @@ function initApp() {
   }
 
   function drawCandlePriceMarkers() {
+    lastRenderedMarkerRects = { high: null, low: null, current: null };
     if (!lastCandles.length) return;
     const plotW = chartContainer.clientWidth - getPriceScaleWidth();
     const plotH = chartContainer.clientHeight;
@@ -2303,38 +2629,68 @@ function initApp() {
     drawCtx.rect(0, 0, Math.max(0, plotW), plotH);
     drawCtx.clip();
 
-    if (maxBar && maxIdx >= 0) {
+    const highCfg = getMarkerCfg('high');
+    if (!highCfg.hidden && maxBar && maxIdx >= 0) {
       const hx = ts.logicalToCoordinate(maxIdx);
       const hy = candleSeries.priceToCoordinate(maxBar.high);
       if (hx !== null && hy !== null) {
-        const clampedX = Math.max(45, Math.min(plotW - 45, hx));
-        drawTag(`▲ ${maxBar.high}`, clampedX, Math.max(14, hy - 12), COLOR_UP, 'center');
+        let cx = Math.max(45, Math.min(plotW - 45, hx));
+        let cy = Math.max(14, hy - 12);
+        if (highCfg.pos) {
+          const customPx = pointToPixel(highCfg.pos);
+          if (customPx) { cx = customPx.x; cy = customPx.y; }
+        }
+        const isSel = selectedTarget?.kind === 'marker' && selectedTarget.markerKey === 'high';
+        const isHov = hoveredTarget?.kind === 'marker' && hoveredTarget.markerKey === 'high';
+        lastRenderedMarkerRects.high = drawTag(`▲ ${maxBar.high}`, cx, cy, COLOR_UP, 'center', true, isSel || isHov);
       }
     }
 
-    if (minBar && minIdx >= 0) {
+    const lowCfg = getMarkerCfg('low');
+    if (!lowCfg.hidden && minBar && minIdx >= 0) {
       const lx = ts.logicalToCoordinate(minIdx);
       const ly = candleSeries.priceToCoordinate(minBar.low);
       if (lx !== null && ly !== null) {
-        const clampedX = Math.max(45, Math.min(plotW - 45, lx));
-        drawTag(`▼ ${minBar.low}`, clampedX, Math.min(plotH - 12, ly + 12), COLOR_DOWN, 'center');
+        let cx = Math.max(45, Math.min(plotW - 45, lx));
+        let cy = Math.min(plotH - 12, ly + 12);
+        if (lowCfg.pos) {
+          const customPx = pointToPixel(lowCfg.pos);
+          if (customPx) { cx = customPx.x; cy = customPx.y; }
+        }
+        const isSel = selectedTarget?.kind === 'marker' && selectedTarget.markerKey === 'low';
+        const isHov = hoveredTarget?.kind === 'marker' && hoveredTarget.markerKey === 'low';
+        lastRenderedMarkerRects.low = drawTag(`▼ ${minBar.low}`, cx, cy, COLOR_DOWN, 'center', true, isSel || isHov);
       }
     }
 
+    const curCfg = getMarkerCfg('current');
     const lastIdx = lastCandles.length - 1;
     const lastBar = lastCandles[lastIdx];
-    const cx = ts.logicalToCoordinate(lastIdx);
-    const cy = candleSeries.priceToCoordinate(lastBar.close);
-    if (cx !== null && cy !== null) {
+    const cx0 = ts.logicalToCoordinate(lastIdx);
+    const cy0 = candleSeries.priceToCoordinate(lastBar.close);
+    if (cx0 !== null && cy0 !== null) {
       const clr = getCandleColor(lastBar);
       drawCtx.beginPath();
-      drawCtx.arc(cx, cy, 4, 0, Math.PI * 2);
+      drawCtx.arc(cx0, cy0, 4, 0, Math.PI * 2);
       drawCtx.fillStyle = clr;
       drawCtx.fill();
-      const align = cx > plotW - 90 ? 'right' : 'left';
-      const offsetX = align === 'right' ? -7 : 7;
-      const clampedY = Math.max(14, Math.min(plotH - 12, cy));
-      drawTag(`今 ${lastBar.close}`, cx + offsetX, clampedY, clr, align);
+
+      if (!curCfg.hidden) {
+        let tagX = cx0 + 7;
+        let tagY = Math.max(14, Math.min(plotH - 12, cy0));
+        let align = cx0 > plotW - 90 ? 'right' : 'left';
+        if (curCfg.pos) {
+          const customPx = pointToPixel(curCfg.pos);
+          if (customPx) {
+            tagX = customPx.x;
+            tagY = customPx.y;
+            align = 'center';
+          }
+        }
+        const isSel = selectedTarget?.kind === 'marker' && selectedTarget.markerKey === 'current';
+        const isHov = hoveredTarget?.kind === 'marker' && hoveredTarget.markerKey === 'current';
+        lastRenderedMarkerRects.current = drawTag(`今 ${lastBar.close}`, tagX, tagY, clr, align, true, isSel || isHov);
+      }
     }
 
     drawCtx.restore();
@@ -2359,6 +2715,10 @@ function initApp() {
         (hovMatch && hoveredTarget.subPart === 'midPrice')
       );
 
+      const subParts = new Set();
+      if (selMatch && selectedTarget.subPart) subParts.add(selectedTarget.subPart);
+      if (hovMatch && hoveredTarget.subPart) subParts.add(hoveredTarget.subPart);
+
       const ratioLines = new Set();
       const ratioLabels = new Set();
       if (selMatch && selectedTarget.subPart === 'ratioLine' && selectedTarget.ratioIdx != null) {
@@ -2374,7 +2734,7 @@ function initApp() {
         ratioLabels.add(hoveredTarget.ratioIdx);
       }
 
-      drawSingleShape(s, false, { shape: isShapeHl, midPrice: isMidPriceHl, ratioLines, ratioLabels });
+      drawSingleShape(s, false, { shape: isShapeHl, midPrice: isMidPriceHl, subParts, ratioLines, ratioLabels });
     });
 
     if (isDrawMode && pendingPoint && hoverPoint) {
@@ -2444,16 +2804,36 @@ function initApp() {
     const pt = pixelToPoint(mx, my);
     if (!pt) return;
 
-    const { target, mode, startPt, origItem } = dragState;
+    const { target, mode, startPt, origItem, origMarkerLabels } = dragState;
     const dLogical = pt.logical - startPt.logical;
     const dPrice = pt.price - startPt.price;
+
+    if (target.kind === 'marker') {
+      const key = target.markerKey;
+      const basePos = origMarkerLabels?.[key]?.pos || (() => {
+        const rect = lastRenderedMarkerRects[key];
+        if (!rect) return pt;
+        return pixelToPoint(rect.centerX, rect.centerY) || pt;
+      })();
+      markerLabelsState[key] = {
+        ...(origMarkerLabels?.[key] || {}),
+        hidden: false,
+        pos: {
+          logical: Number((basePos.logical + dLogical).toFixed(3)),
+          time: logicalToTime(basePos.logical + dLogical),
+          price: Number((basePos.price + dPrice).toFixed(2))
+        }
+      };
+      renderDrawings();
+      return;
+    }
 
     if (target.kind === 'line') {
       const newPrice = Number((origItem.price + dPrice).toFixed(2));
       cloudLines[target.index] = { ...origItem, price: newPrice };
       syncPriceLinesStyle();
     } else if (target.kind === 'shape') {
-      if (mode === 'ratioLine') return; // 單獨選取倍數線時不位移整個框體，保留供移除操作
+      if (mode === 'ratioLine') return;
 
       const s = JSON.parse(JSON.stringify(origItem));
       if (mode === 'ratioLabel') {
@@ -2464,8 +2844,14 @@ function initApp() {
         }
       } else if (mode === 'midPrice') {
         s.midPricePos = { logical: pt.logical, time: pt.time, price: pt.price };
-      } else if (mode === 'label') {
+      } else if (mode === 'label' || mode === 'measureLabel') {
         s.labelPos = { logical: pt.logical, time: pt.time, price: pt.price };
+      } else if (mode === 'p1Label') {
+        s.p1LabelPos = { logical: pt.logical, time: pt.time, price: pt.price };
+      } else if (mode === 'p2Label') {
+        s.p2LabelPos = { logical: pt.logical, time: pt.time, price: pt.price };
+      } else if (mode === 'vlineLabel') {
+        s.vlineLabelPos = { logical: pt.logical, time: pt.time, price: pt.price };
       } else if (mode === 'move') {
         if (s.p1) {
           const nl = Number((s.p1.logical + dLogical).toFixed(3));
@@ -2478,6 +2864,18 @@ function initApp() {
         if (s.labelPos) {
           const nl3 = Number((s.labelPos.logical + dLogical).toFixed(3));
           s.labelPos = { ...s.labelPos, logical: nl3, time: logicalToTime(nl3), price: Number((s.labelPos.price + dPrice).toFixed(2)) };
+        }
+        if (s.p1LabelPos) {
+          const nl = Number((s.p1LabelPos.logical + dLogical).toFixed(3));
+          s.p1LabelPos = { ...s.p1LabelPos, logical: nl, time: logicalToTime(nl), price: Number((s.p1LabelPos.price + dPrice).toFixed(2)) };
+        }
+        if (s.p2LabelPos) {
+          const nl = Number((s.p2LabelPos.logical + dLogical).toFixed(3));
+          s.p2LabelPos = { ...s.p2LabelPos, logical: nl, time: logicalToTime(nl), price: Number((s.p2LabelPos.price + dPrice).toFixed(2)) };
+        }
+        if (s.vlineLabelPos) {
+          const nl = Number((s.vlineLabelPos.logical + dLogical).toFixed(3));
+          s.vlineLabelPos = { ...s.vlineLabelPos, logical: nl, time: logicalToTime(nl), price: Number((s.vlineLabelPos.price + dPrice).toFixed(2)) };
         }
         if (s.midPricePos) {
           const nl4 = Number((s.midPricePos.logical + dLogical).toFixed(3));
@@ -2545,15 +2943,18 @@ function initApp() {
       return;
     }
 
+    const origSnapshot = captureSnapshot();
     const origItem = hit.target.kind === 'line'
       ? { ...cloudLines[hit.target.index] }
-      : JSON.parse(JSON.stringify(cloudShapes[hit.target.index]));
+      : (hit.target.kind === 'shape' ? JSON.parse(JSON.stringify(cloudShapes[hit.target.index])) : null);
 
     dragState = {
       target: hit.target,
       mode: hit.mode,
       startPt,
       origItem,
+      origMarkerLabels: origSnapshot.markerLabels,
+      origSnapshot,
       moved: false
     };
 
@@ -2572,18 +2973,21 @@ function initApp() {
 
   window.addEventListener('mouseup', async () => {
     if (!dragState) return;
-    const wasMoved = dragState.moved;
+    const finishedDrag = dragState;
     dragState = null;
 
     [chart, volChart, subChart].forEach(c => c.applyOptions({ handleScroll: true, handleScale: true }));
 
-    if (wasMoved) {
+    if (finishedDrag.moved) {
+      if (finishedDrag.origSnapshot) {
+        undoStack.push(finishedDrag.origSnapshot);
+        if (undoStack.length > 30) undoStack.shift();
+      }
       suppressNextClick = true;
       setTimeout(() => { suppressNextClick = false; }, 60);
       renderDrawingsList();
       updateStatusText();
-      const docRef = getDrawDocRef(currentSymbol, currentInterval);
-      await docRef.set({ interval: currentInterval, lines: cloudLines, shapes: cloudShapes }, { merge: true });
+      await persistCurrentDrawingsAndLabels();
     }
   });
 
@@ -2632,15 +3036,18 @@ function initApp() {
       return;
     }
 
+    const origSnapshot = captureSnapshot();
     const origItem = hit.target.kind === 'line'
       ? { ...cloudLines[hit.target.index] }
-      : JSON.parse(JSON.stringify(cloudShapes[hit.target.index]));
+      : (hit.target.kind === 'shape' ? JSON.parse(JSON.stringify(cloudShapes[hit.target.index])) : null);
 
     dragState = {
       target: hit.target,
       mode: hit.mode,
       startPt,
       origItem,
+      origMarkerLabels: origSnapshot.markerLabels,
+      origSnapshot,
       moved: false
     };
 
@@ -2667,12 +3074,15 @@ function initApp() {
     [chart, volChart, subChart].forEach(c => c.applyOptions({ handleScroll: true, handleScale: true }));
 
     if (finishedDrag.moved) {
+      if (finishedDrag.origSnapshot) {
+        undoStack.push(finishedDrag.origSnapshot);
+        if (undoStack.length > 30) undoStack.shift();
+      }
       suppressNextClick = true;
       setTimeout(() => { suppressNextClick = false; }, 120);
       renderDrawingsList();
       updateStatusText();
-      const docRef = getDrawDocRef(currentSymbol, currentInterval);
-      await docRef.set({ interval: currentInterval, lines: cloudLines, shapes: cloudShapes }, { merge: true });
+      await persistCurrentDrawingsAndLabels();
       return;
     }
 
@@ -2713,11 +3123,51 @@ function initApp() {
 
   async function deleteTarget(target) {
     if (!target) return;
-    const docRef = getDrawDocRef(currentSymbol, currentInterval);
+    pushUndoSnapshot();
+
+    if (target.kind === 'marker') {
+      const key = target.markerKey;
+      markerLabelsState[key] = {
+        ...(markerLabelsState[key] || {}),
+        hidden: true
+      };
+      selectedTarget = null;
+      hoveredTarget = null;
+      mobileArmedTarget = null;
+      deleteSelectedBtn.disabled = true;
+      renderDrawings();
+      renderDrawingsList();
+      updateStatusText();
+      await persistCurrentDrawingsAndLabels();
+      return;
+    }
+
+    if (target.kind === 'shape' && ['p1Label', 'p2Label', 'vlineLabel', 'measureLabel'].includes(target.subPart)) {
+      const propMap = {
+        p1Label: 'p1LabelHidden',
+        p2Label: 'p2LabelHidden',
+        vlineLabel: 'vlineLabelHidden',
+        measureLabel: 'labelHidden'
+      };
+      const flagKey = propMap[target.subPart];
+      cloudShapes = cloudShapes.map((s, i) => {
+        if (i !== target.index) return s;
+        return { ...s, interval: currentInterval, [flagKey]: true };
+      });
+      selectedTarget = null;
+      hoveredTarget = null;
+      mobileArmedTarget = null;
+      deleteSelectedBtn.disabled = true;
+      renderDrawings();
+      renderDrawingsList();
+      updateStatusText();
+      await persistCurrentDrawingsAndLabels();
+      return;
+    }
 
     if (target.kind === 'shape' && (target.subPart === 'ratioLine' || target.subPart === 'ratioLabel')) {
       const rIdx = target.ratioIdx;
-      const nextShapes = cloudShapes.map((s, i) => {
+      cloudShapes = cloudShapes.map((s, i) => {
         if (i !== target.index) return s;
         const copy = JSON.parse(JSON.stringify(s));
         copy.interval = currentInterval;
@@ -2731,12 +3181,16 @@ function initApp() {
       selectedTarget = null;
       hoveredTarget = null;
       mobileArmedTarget = null;
-      await docRef.set({ interval: currentInterval, shapes: nextShapes }, { merge: true });
+      deleteSelectedBtn.disabled = true;
+      renderDrawings();
+      renderDrawingsList();
+      updateStatusText();
+      await persistCurrentDrawingsAndLabels();
       return;
     }
 
     if (target.kind === 'shape' && target.subPart === 'midPrice') {
-      const nextShapes = cloudShapes.map((s, i) => {
+      cloudShapes = cloudShapes.map((s, i) => {
         if (i !== target.index) return s;
         const copy = { ...s, interval: currentInterval, showMidLine: false };
         delete copy.midPricePos;
@@ -2745,32 +3199,56 @@ function initApp() {
       selectedTarget = null;
       hoveredTarget = null;
       mobileArmedTarget = null;
-      await docRef.set({ interval: currentInterval, shapes: nextShapes }, { merge: true });
+      deleteSelectedBtn.disabled = true;
+      renderDrawings();
+      renderDrawingsList();
+      updateStatusText();
+      await persistCurrentDrawingsAndLabels();
       return;
     }
 
     if (target.kind === 'line') {
-      const nextLines = cloudLines.filter((_, i) => i !== target.index);
+      cloudLines = cloudLines.filter((_, i) => i !== target.index);
       selectedTarget = null;
       hoveredTarget = null;
       mobileArmedTarget = null;
-      await docRef.set({ interval: currentInterval, lines: nextLines }, { merge: true });
+      deleteSelectedBtn.disabled = true;
+      priceLines.forEach(l => candleSeries.removePriceLine(l));
+      priceLines = [];
+      cloudLines.forEach(item => priceLines.push(candleSeries.createPriceLine({
+        price: item.price,
+        color: item.color || '#2962ff',
+        lineWidth: Math.min(4, Number(item.lineWidth) || 2),
+        axisLabelVisible: true,
+        title: '雲端線'
+      })));
+      renderDrawings();
+      renderDrawingsList();
+      updateStatusText();
+      await persistCurrentDrawingsAndLabels();
     } else if (target.kind === 'shape') {
-      const nextShapes = cloudShapes.filter((_, i) => i !== target.index);
+      cloudShapes = cloudShapes.filter((_, i) => i !== target.index);
       selectedTarget = null;
       hoveredTarget = null;
       mobileArmedTarget = null;
-      await docRef.set({ interval: currentInterval, shapes: nextShapes }, { merge: true });
+      deleteSelectedBtn.disabled = true;
+      renderDrawings();
+      renderDrawingsList();
+      updateStatusText();
+      await persistCurrentDrawingsAndLabels();
     }
   }
 
   async function restoreAllRectRatios(shapeIndex) {
     const s = cloudShapes[shapeIndex];
     if (!s || s.type !== 'rect') return;
-    const nextShapes = cloudShapes.map((item, i) => {
+    pushUndoSnapshot();
+    cloudShapes = cloudShapes.map((item, i) => {
       if (i !== shapeIndex) return item;
       const copy = JSON.parse(JSON.stringify(item));
       copy.interval = currentInterval;
+      delete copy.p1LabelHidden;
+      delete copy.p2LabelHidden;
       ensureRectRatioConfigs(copy);
       copy.ratioConfigs.forEach(cfg => {
         cfg.showLine = true;
@@ -2778,10 +3256,9 @@ function initApp() {
       });
       return copy;
     });
-    await getDrawDocRef(currentSymbol, currentInterval).set({
-      interval: currentInterval,
-      shapes: nextShapes
-    }, { merge: true });
+    renderDrawings();
+    renderDrawingsList();
+    await persistCurrentDrawingsAndLabels();
   }
 
   const SHAPE_LABELS = {
@@ -2795,11 +3272,27 @@ function initApp() {
     textBox: '註記框'
   };
 
-  function describeItem(kind, item, subPart = null, ratioIdx = null) {
+  const MARKER_LABELS = {
+    current: '現價標籤 (今)',
+    high: '最高價標籤 (▲)',
+    low: '最低價標籤 (▼)'
+  };
+
+  function describeItem(kind, item, subPart = null, ratioIdx = null, markerKey = null) {
+    if (kind === 'marker') {
+      return MARKER_LABELS[markerKey] || '價格標籤';
+    }
     if (kind === 'line') {
       return `水平切線 @ ${item.price} (${item.lineWidth || 2}px)`;
     }
     const name = SHAPE_LABELS[item.type] || item.type;
+    if (subPart === 'p1Label') return `└ 起點價格標籤 @ ${item.p1?.price ?? '--'}`;
+    if (subPart === 'p2Label') return `└ 終點價格標籤 @ ${item.p2?.price ?? '--'}`;
+    if (subPart === 'vlineLabel') return `└ 垂直切線時間標籤`;
+    if (subPart === 'measureLabel') {
+      const st = calcStartToTargetStats(item.p1, item.p2);
+      return `└ 量測百分比/差值標籤 ${st.pctDisplay} (${st.diffStr})`;
+    }
     if (item.type === 'rect' && (subPart === 'ratioLine' || subPart === 'ratioLabel') && ratioIdx != null) {
       const ratios = Array.isArray(item.ratios) && item.ratios.length ? item.ratios : getRatios();
       const r = ratios[ratioIdx];
@@ -2831,13 +3324,34 @@ function initApp() {
 
   function renderDrawingsList() {
     const items = [];
+
+    ['current', 'high', 'low'].forEach(mKey => {
+      if (!getMarkerCfg(mKey).hidden) {
+        items.push({ kind: 'marker', markerKey: mKey, index: -1, subPart: null, ratioIdx: null, item: null });
+      }
+    });
+
     cloudLines.forEach((item, index) => {
-      items.push({ kind: 'line', index, subPart: null, ratioIdx: null, item });
+      items.push({ kind: 'line', markerKey: null, index, subPart: null, ratioIdx: null, item });
     });
     cloudShapes.forEach((item, index) => {
-      items.push({ kind: 'shape', index, subPart: null, ratioIdx: null, item });
+      items.push({ kind: 'shape', markerKey: null, index, subPart: null, ratioIdx: null, item });
+      if (item.type === 'vline' && !item.vlineLabelHidden) {
+        items.push({ kind: 'shape', markerKey: null, index, subPart: 'vlineLabel', ratioIdx: null, item });
+      }
+      if ((item.type === 'trend' || item.type === 'ray' || item.type === 'rect' || item.type === 'measure')) {
+        if (!item.p1LabelHidden) {
+          items.push({ kind: 'shape', markerKey: null, index, subPart: 'p1Label', ratioIdx: null, item });
+        }
+        if (!item.p2LabelHidden) {
+          items.push({ kind: 'shape', markerKey: null, index, subPart: 'p2Label', ratioIdx: null, item });
+        }
+      }
+      if (item.type === 'measure' && !item.labelHidden) {
+        items.push({ kind: 'shape', markerKey: null, index, subPart: 'measureLabel', ratioIdx: null, item });
+      }
       if (item.type === 'box' && hasBoxMidLine(item)) {
-        items.push({ kind: 'shape', index, subPart: 'midPrice', ratioIdx: null, item });
+        items.push({ kind: 'shape', markerKey: null, index, subPart: 'midPrice', ratioIdx: null, item });
       }
       if (item.type === 'rect') {
         const ratios = Array.isArray(item.ratios) && item.ratios.length ? item.ratios : getRatios();
@@ -2846,38 +3360,44 @@ function initApp() {
           const showLine = cfgs[rIdx]?.showLine !== false;
           const showLabel = cfgs[rIdx]?.showLabel !== false;
           if (showLine) {
-            items.push({ kind: 'shape', index, subPart: 'ratioLine', ratioIdx: rIdx, item });
+            items.push({ kind: 'shape', markerKey: null, index, subPart: 'ratioLine', ratioIdx: rIdx, item });
           }
           if (showLabel) {
-            items.push({ kind: 'shape', index, subPart: 'ratioLabel', ratioIdx: rIdx, item });
+            items.push({ kind: 'shape', markerKey: null, index, subPart: 'ratioLabel', ratioIdx: rIdx, item });
           }
         });
       }
     });
 
     if (!items.length) {
-      drawingsListEl.innerHTML = `<div style="color:#9598a1; font-size:12px; padding:12px; text-align:center;">目前「${TF_NAMES[currentInterval] || currentInterval}」無任何雲端繪圖</div>`;
+      drawingsListEl.innerHTML = `<div style="color:#9598a1; font-size:12px; padding:12px; text-align:center;">目前「${TF_NAMES[currentInterval] || currentInterval}」無任何繪圖或標籤</div>`;
       return;
     }
 
-    drawingsListEl.innerHTML = items.map(({ kind, index, subPart, ratioIdx, item }) => {
+    drawingsListEl.innerHTML = items.map(({ kind, markerKey, index, subPart, ratioIdx, item }) => {
       const isSel = selectedTarget &&
         selectedTarget.kind === kind &&
-        selectedTarget.index === index &&
-        (selectedTarget.subPart || null) === (subPart || null) &&
-        (selectedTarget.ratioIdx ?? null) === (ratioIdx ?? null);
+        (kind === 'marker' ? selectedTarget.markerKey === markerKey : (
+          selectedTarget.index === index &&
+          (selectedTarget.subPart || null) === (subPart || null) &&
+          (selectedTarget.ratioIdx ?? null) === (ratioIdx ?? null)
+        ));
 
-      let color = item.color || '#2962ff';
-      if (subPart === 'midPrice') color = getBoxMidLineColor(item);
-      else if ((subPart === 'ratioLine' || subPart === 'ratioLabel') && ratioIdx != null) {
+      let color = item?.color || '#2962ff';
+      if (kind === 'marker') {
+        color = markerKey === 'low' ? COLOR_DOWN : (markerKey === 'high' ? COLOR_UP : '#ffeb3b');
+      } else if (subPart === 'midPrice') {
+        color = getBoxMidLineColor(item);
+      } else if ((subPart === 'ratioLine' || subPart === 'ratioLabel') && ratioIdx != null) {
         color = getRectRatioColor(item.color, ratioIdx);
       }
 
+      const mAttr = markerKey ? ` data-markerkey="${markerKey}"` : '';
       const subAttr = subPart ? ` data-subpart="${subPart}"` : '';
       const rIdxAttr = ratioIdx != null ? ` data-ratioidx="${ratioIdx}"` : '';
 
       let hasHiddenRatioPart = false;
-      if (!subPart && item.type === 'rect') {
+      if (!subPart && item?.type === 'rect') {
         const ratios = Array.isArray(item.ratios) && item.ratios.length ? item.ratios : getRatios();
         const cfgs = Array.isArray(item.ratioConfigs) ? item.ratioConfigs : [];
         hasHiddenRatioPart = ratios.some((_, rIdx) => cfgs[rIdx]?.showLine === false || cfgs[rIdx]?.showLabel === false);
@@ -2887,16 +3407,18 @@ function initApp() {
         ? `<button class="item-restore-btn" data-index="${index}" style="background:#26324d;color:#90caf9;border:1px solid #3c4f7a;border-radius:4px;padding:2px 6px;font-size:11px;cursor:pointer;margin-right:4px;">恢復線/字</button>`
         : '';
 
+      const desc = describeItem(kind, item, subPart, ratioIdx, markerKey);
+
       return `
-        <div class="draw-item ${isSel ? 'selected' : ''}" data-kind="${kind}" data-index="${index}"${subAttr}${rIdxAttr}>
+        <div class="draw-item ${isSel ? 'selected' : ''}" data-kind="${kind}" data-index="${index}"${mAttr}${subAttr}${rIdxAttr}>
           <div class="draw-item-info">
-            <input type="checkbox" class="batch-chk" data-kind="${kind}" data-index="${index}"${subAttr}${rIdxAttr} />
+            <input type="checkbox" class="batch-chk" data-kind="${kind}" data-index="${index}"${mAttr}${subAttr}${rIdxAttr} />
             <span class="color-dot" style="background:${color}"></span>
-            <span title="${describeItem(kind, item, subPart, ratioIdx)}">${describeItem(kind, item, subPart, ratioIdx)}</span>
+            <span title="${desc}">${desc}</span>
           </div>
           <div style="display:flex;align-items:center;">
             ${restoreBtnHtml}
-            <button class="item-del-btn" data-kind="${kind}" data-index="${index}"${subAttr}${rIdxAttr}>刪除</button>
+            <button class="item-del-btn" data-kind="${kind}" data-index="${index}"${mAttr}${subAttr}${rIdxAttr}>刪除</button>
           </div>
         </div>
       `;
@@ -2910,6 +3432,7 @@ function initApp() {
           e.target.classList.contains('item-restore-btn')
         ) return;
         const t = { kind: row.dataset.kind, index: Number(row.dataset.index) };
+        if (row.dataset.markerkey) t.markerKey = row.dataset.markerkey;
         if (row.dataset.subpart) t.subPart = row.dataset.subpart;
         if (row.dataset.ratioidx !== undefined) t.ratioIdx = Number(row.dataset.ratioidx);
         if (isMobile()) mobileArmedTarget = { ...t };
@@ -2942,6 +3465,7 @@ function initApp() {
       btn.onclick = async e => {
         e.stopPropagation();
         const t = { kind: btn.dataset.kind, index: Number(btn.dataset.index) };
+        if (btn.dataset.markerkey) t.markerKey = btn.dataset.markerkey;
         if (btn.dataset.subpart) t.subPart = btn.dataset.subpart;
         if (btn.dataset.ratioidx !== undefined) t.ratioIdx = Number(btn.dataset.ratioidx);
         await deleteTarget(t);
@@ -2952,6 +3476,22 @@ function initApp() {
   delCheckedBtn.onclick = async () => {
     const checked = [...drawingsListEl.querySelectorAll('.batch-chk:checked')];
     if (!checked.length) return;
+    pushUndoSnapshot();
+
+    checked.filter(c => c.dataset.kind === 'marker').forEach(c => {
+      const mKey = c.dataset.markerkey;
+      if (mKey) {
+        markerLabelsState[mKey] = { ...(markerLabelsState[mKey] || {}), hidden: true };
+      }
+    });
+
+    const subDelMap = new Map();
+    checked.filter(c => c.dataset.kind === 'shape' && ['p1Label', 'p2Label', 'vlineLabel', 'measureLabel'].includes(c.dataset.subpart)).forEach(c => {
+      const idx = Number(c.dataset.index);
+      if (!subDelMap.has(idx)) subDelMap.set(idx, new Set());
+      subDelMap.get(idx).add(c.dataset.subpart);
+    });
+
     const lineDelSet = new Set(checked.filter(c => c.dataset.kind === 'line').map(c => Number(c.dataset.index)));
     const shapeDelSet = new Set(checked.filter(c => c.dataset.kind === 'shape' && !c.dataset.subpart).map(c => Number(c.dataset.index)));
     const midDelSet = new Set(checked.filter(c => c.dataset.kind === 'shape' && c.dataset.subpart === 'midPrice').map(c => Number(c.dataset.index)));
@@ -2971,12 +3511,23 @@ function initApp() {
       }
     });
 
-    const nextLines = cloudLines.filter((_, i) => !lineDelSet.has(i));
-    const nextShapes = cloudShapes
+    cloudLines = cloudLines.filter((_, i) => !lineDelSet.has(i));
+    cloudShapes = cloudShapes
       .map((s, i) => ({ s, origIdx: i }))
       .filter(({ origIdx }) => !shapeDelSet.has(origIdx))
       .map(({ s, origIdx }) => {
         let copy = JSON.parse(JSON.stringify(s));
+        if (subDelMap.has(origIdx)) {
+          const propMap = {
+            p1Label: 'p1LabelHidden',
+            p2Label: 'p2LabelHidden',
+            vlineLabel: 'vlineLabelHidden',
+            measureLabel: 'labelHidden'
+          };
+          subDelMap.get(origIdx).forEach(sp => {
+            if (propMap[sp]) copy[propMap[sp]] = true;
+          });
+        }
         if (midDelSet.has(origIdx)) {
           copy.interval = currentInterval;
           copy.showMidLine = false;
@@ -2994,14 +3545,26 @@ function initApp() {
         }
         return copy;
       });
+
     selectedTarget = null;
     hoveredTarget = null;
     mobileArmedTarget = null;
-    await getDrawDocRef(currentSymbol, currentInterval).set({
-      interval: currentInterval,
-      lines: nextLines,
-      shapes: nextShapes
-    }, { merge: true });
+    deleteSelectedBtn.disabled = true;
+
+    priceLines.forEach(l => candleSeries.removePriceLine(l));
+    priceLines = [];
+    cloudLines.forEach(item => priceLines.push(candleSeries.createPriceLine({
+      price: item.price,
+      color: item.color || '#2962ff',
+      lineWidth: Math.min(4, Number(item.lineWidth) || 2),
+      axisLabelVisible: true,
+      title: '雲端線'
+    })));
+
+    renderDrawings();
+    renderDrawingsList();
+    updateStatusText();
+    await persistCurrentDrawingsAndLabels();
   };
 
   chart.timeScale().subscribeVisibleLogicalRangeChange(r => {
@@ -3196,7 +3759,16 @@ function initApp() {
         if (!isSameTarget(hit, hoveredTarget)) {
           hoveredTarget = hit;
           if (!hitInfo) chartContainer.style.cursor = '';
-          else if (hitInfo.mode === 'label' || hitInfo.mode === 'midPrice' || hitInfo.mode === 'ratioLabel') chartContainer.style.cursor = 'move';
+          else if (
+            hitInfo.mode === 'label' ||
+            hitInfo.mode === 'measureLabel' ||
+            hitInfo.mode === 'p1Label' ||
+            hitInfo.mode === 'p2Label' ||
+            hitInfo.mode === 'vlineLabel' ||
+            hitInfo.mode === 'midPrice' ||
+            hitInfo.mode === 'ratioLabel' ||
+            String(hitInfo.mode).startsWith('marker_')
+          ) chartContainer.style.cursor = 'move';
           else if (hitInfo.mode === 'ratioLine') chartContainer.style.cursor = 'pointer';
           else if (hitInfo.mode === 'p1' || hitInfo.mode === 'p2') chartContainer.style.cursor = 'nwse-resize';
           else if (hitInfo.mode === 'top' || hitInfo.mode === 'bottom') chartContainer.style.cursor = 'ns-resize';
@@ -3319,9 +3891,9 @@ function initApp() {
       statusBadge.style.color = '#ffeb3b';
       statusBadge.textContent = pendingPoint ? `🟢 [${tfLabel}] ${toolName}：點目標點` : `🟢 [${tfLabel}] ${toolName}：點起始點`;
     } else if (selectedTarget) {
-      const item = selectedTarget.kind === 'line' ? cloudLines[selectedTarget.index] : cloudShapes[selectedTarget.index];
+      const item = selectedTarget.kind === 'line' ? cloudLines[selectedTarget.index] : (selectedTarget.kind === 'shape' ? cloudShapes[selectedTarget.index] : null);
       statusBadge.style.color = '#ffeb3b';
-      statusBadge.textContent = item ? `🎯 [${tfLabel}] 已選取：${describeItem(selectedTarget.kind, item, selectedTarget.subPart, selectedTarget.ratioIdx)}` : `☁️ ${currentName}`;
+      statusBadge.textContent = `🎯 [${tfLabel}] 已選取：${describeItem(selectedTarget.kind, item, selectedTarget.subPart, selectedTarget.ratioIdx, selectedTarget.markerKey)}`;
     } else {
       statusBadge.style.color = '#4caf50';
       const total = cloudLines.length + cloudShapes.length;
@@ -3335,6 +3907,8 @@ function initApp() {
     priceLines = [];
     cloudLines = [];
     cloudShapes = [];
+    markerLabelsState = getDefaultMarkerLabels();
+    undoStack = [];
     selectedTarget = null;
     hoveredTarget = null;
     mobileArmedTarget = null;
@@ -3349,6 +3923,10 @@ function initApp() {
       const normalized = normalizeRawDrawings(doc.exists ? doc.data() : {}, intv);
       cloudLines = normalized.lines;
       cloudShapes = normalized.shapes;
+      markerLabelsState = {
+        ...getDefaultMarkerLabels(),
+        ...normalized.markerLabels
+      };
 
       cloudLines.forEach(item => priceLines.push(candleSeries.createPriceLine({
         price: item.price,
@@ -3359,12 +3937,20 @@ function initApp() {
       })));
 
       if (selectedTarget) {
-        const list = selectedTarget.kind === 'line' ? cloudLines : cloudShapes;
-        if (!list[selectedTarget.index]) selectedTarget = null;
+        if (selectedTarget.kind === 'marker') {
+          if (getMarkerCfg(selectedTarget.markerKey).hidden) selectedTarget = null;
+        } else {
+          const list = selectedTarget.kind === 'line' ? cloudLines : cloudShapes;
+          if (!list[selectedTarget.index]) selectedTarget = null;
+        }
       }
       if (mobileArmedTarget) {
-        const list = mobileArmedTarget.kind === 'line' ? cloudLines : cloudShapes;
-        if (!list[mobileArmedTarget.index]) mobileArmedTarget = null;
+        if (mobileArmedTarget.kind === 'marker') {
+          if (getMarkerCfg(mobileArmedTarget.markerKey).hidden) mobileArmedTarget = null;
+        } else {
+          const list = mobileArmedTarget.kind === 'line' ? cloudLines : cloudShapes;
+          if (!list[mobileArmedTarget.index]) mobileArmedTarget = null;
+        }
       }
       deleteSelectedBtn.disabled = !selectedTarget;
 
@@ -3425,28 +4011,26 @@ function initApp() {
 
   async function applyColorChange(newColor) {
     renderDrawings();
-    if (!selectedTarget) return;
-    const docRef = getDrawDocRef(currentSymbol, currentInterval);
+    if (!selectedTarget || selectedTarget.kind === 'marker') return;
+    pushUndoSnapshot();
     if (selectedTarget.kind === 'line') {
-      const nextLines = cloudLines.map((l, i) => i === selectedTarget.index ? { ...l, interval: currentInterval, color: newColor } : l);
-      await docRef.set({ interval: currentInterval, lines: nextLines }, { merge: true });
+      cloudLines = cloudLines.map((l, i) => i === selectedTarget.index ? { ...l, interval: currentInterval, color: newColor } : l);
     } else {
-      const nextShapes = cloudShapes.map((s, i) => i === selectedTarget.index ? { ...s, interval: currentInterval, color: newColor } : s);
-      await docRef.set({ interval: currentInterval, shapes: nextShapes }, { merge: true });
+      cloudShapes = cloudShapes.map((s, i) => i === selectedTarget.index ? { ...s, interval: currentInterval, color: newColor } : s);
     }
+    await persistCurrentDrawingsAndLabels();
   }
 
   async function applyLineWidthChange(newWidth) {
     renderDrawings();
-    if (!selectedTarget) return;
-    const docRef = getDrawDocRef(currentSymbol, currentInterval);
+    if (!selectedTarget || selectedTarget.kind === 'marker') return;
+    pushUndoSnapshot();
     if (selectedTarget.kind === 'line') {
-      const nextLines = cloudLines.map((l, i) => i === selectedTarget.index ? { ...l, interval: currentInterval, lineWidth: newWidth } : l);
-      await docRef.set({ interval: currentInterval, lines: nextLines }, { merge: true });
+      cloudLines = cloudLines.map((l, i) => i === selectedTarget.index ? { ...l, interval: currentInterval, lineWidth: newWidth } : l);
     } else {
-      const nextShapes = cloudShapes.map((s, i) => i === selectedTarget.index ? { ...s, interval: currentInterval, lineWidth: newWidth } : s);
-      await docRef.set({ interval: currentInterval, shapes: nextShapes }, { merge: true });
+      cloudShapes = cloudShapes.map((s, i) => i === selectedTarget.index ? { ...s, interval: currentInterval, lineWidth: newWidth } : s);
     }
+    await persistCurrentDrawingsAndLabels();
   }
 
   colorSelect.onchange = async () => {
@@ -3485,14 +4069,14 @@ function initApp() {
   async function applyNewRatiosToRects() {
     const ratios = getRatios();
     renderDrawings();
-    const docRef = getDrawDocRef(currentSymbol, currentInterval);
+    if (!cloudShapes.some(s => s.type === 'rect')) return;
+    pushUndoSnapshot();
     if (selectedTarget?.kind === 'shape' && cloudShapes[selectedTarget.index]?.type === 'rect') {
-      const updated = cloudShapes.map((s, i) => i === selectedTarget.index ? buildUpdatedRectWithRatios(s, ratios) : s);
-      await docRef.set({ interval: currentInterval, shapes: updated }, { merge: true });
-    } else if (cloudShapes.some(s => s.type === 'rect')) {
-      const updated = cloudShapes.map(s => s.type === 'rect' ? buildUpdatedRectWithRatios(s, ratios) : s);
-      await docRef.set({ interval: currentInterval, shapes: updated }, { merge: true });
+      cloudShapes = cloudShapes.map((s, i) => i === selectedTarget.index ? buildUpdatedRectWithRatios(s, ratios) : s);
+    } else {
+      cloudShapes = cloudShapes.map(s => s.type === 'rect' ? buildUpdatedRectWithRatios(s, ratios) : s);
     }
+    await persistCurrentDrawingsAndLabels();
   }
   rectRatiosInput.onchange = applyNewRatiosToRects;
   rectRatiosInput.onkeydown = e => { if (e.key === 'Enter') applyNewRatiosToRects(); };
@@ -3526,18 +4110,29 @@ function initApp() {
   closePanelBtn.onclick = () => drawingsPanel.classList.remove('open');
 
   clearBtn.onclick = () => {
+    pushUndoSnapshot();
     pendingPoint = null;
     hoverPoint = null;
     selectedTarget = null;
     hoveredTarget = null;
     mobileArmedTarget = null;
     deleteSelectedBtn.disabled = true;
-    getDrawDocRef(currentSymbol, currentInterval).set({ interval: currentInterval, lines: [], shapes: [] });
+    getDrawDocRef(currentSymbol, currentInterval).set({
+      interval: currentInterval,
+      lines: [],
+      shapes: [],
+      markerLabels: markerLabelsState
+    });
   };
 
   window.addEventListener('keydown', async e => {
     if (textModalBackdrop.classList.contains('open') || watchlistBackdrop?.classList.contains('open')) return;
     if (document.activeElement && ['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      e.preventDefault();
+      await undoLastAction();
+      return;
+    }
     if (e.altKey && e.key === 'ArrowRight') {
       e.preventDefault();
       cycleTimeframe(1);
@@ -3614,6 +4209,7 @@ function initApp() {
     if (tool === 'hline') {
       const price = snapped ? snapped.price : candleSeries.coordinateToPrice(p.point.y);
       if (price !== null && price !== undefined) {
+        pushUndoSnapshot();
         isDrawMode = false;
         drawBtn.classList.remove('active');
         await docRef.set({
@@ -3636,6 +4232,7 @@ function initApp() {
     if (!pt) return;
 
     if (tool === 'vline') {
+      pushUndoSnapshot();
       isDrawMode = false;
       drawBtn.classList.remove('active');
       await docRef.set({
@@ -3660,6 +4257,7 @@ function initApp() {
     } else {
       const p1 = pendingPoint;
       const p2 = pt;
+      pushUndoSnapshot();
       isDrawMode = false;
       pendingPoint = null;
       hoverPoint = null;
@@ -3710,7 +4308,7 @@ function initApp() {
   });
 
   chartContainer.addEventListener('wheel', () => requestAnimationFrame(renderDrawings), { passive: true });
-  chartContainer.addEventListener('pointermove', () => { if (cloudShapes.length || pendingPoint) requestAnimationFrame(renderDrawings); });
+  chartContainer.addEventListener('pointermove', () => { if (cloudShapes.length || pendingPoint || lastCandles.length) requestAnimationFrame(renderDrawings); });
 
   [toggleMa, toggleBb, toggleDeduct].forEach(el => {
     el.onchange = () => {
