@@ -200,6 +200,26 @@ function initApp() {
   const noteCancelBtn = document.getElementById('note-cancel-btn');
   const noteConfirmBtn = document.getElementById('note-confirm-btn');
 
+  // ===== 繪圖管理面板：新增「呼叫標籤/數值」按鈕 =====
+  let callLabelBtn = document.getElementById('call-label-btn');
+  if (!callLabelBtn && delCheckedBtn && delCheckedBtn.parentElement) {
+    callLabelBtn = document.createElement('button');
+    callLabelBtn.id = 'call-label-btn';
+    callLabelBtn.type = 'button';
+    callLabelBtn.textContent = '🏷️ 呼叫標籤/數值';
+    callLabelBtn.title = '針對目前選取的線圖或四方形倍數線個別呼叫/切換顯示數值或標籤';
+    Object.assign(callLabelBtn.style, {
+      fontSize: '12px',
+      background: '#26324d',
+      color: '#ffeb3b',
+      border: '1px solid #3f527d',
+      borderRadius: '4px',
+      padding: '3px 7px',
+      cursor: 'pointer'
+    });
+    delCheckedBtn.insertAdjacentElement('afterend', callLabelBtn);
+  }
+
   // ===== 一鍵回標準位置與大小按鈕 + 工具列回復價格標籤按鈕 =====
   let resetViewBtn = document.getElementById('reset-view-btn');
   const restoreLabelsBtn = document.getElementById('restore-labels-btn');
@@ -432,6 +452,7 @@ function initApp() {
     statusBadge.textContent = '↩️ 已回復上一步操作';
   }
 
+  // 一鍵回復主圖價格標籤，並將線圖/倍數數值回復為預設隱藏狀態（需由使用者個別呼叫）
   async function restoreAllPriceLabelsAndParts() {
     pushUndoSnapshot();
     markerLabelsState = getDefaultMarkerLabels();
@@ -440,11 +461,15 @@ function initApp() {
       copy.interval = currentInterval;
       delete copy.p1LabelPos;
       delete copy.p2LabelPos;
-      delete copy.p1LabelHidden;
-      delete copy.p2LabelHidden;
       delete copy.labelPos;
-      delete copy.labelHidden;
       delete copy.midPricePos;
+      if (copy.type === 'trend' || copy.type === 'ray' || copy.type === 'rect' || copy.type === 'measure') {
+        copy.p1LabelHidden = true;
+        copy.p2LabelHidden = true;
+      }
+      if (copy.type === 'measure') {
+        copy.labelHidden = true;
+      }
       if (copy.type === 'box') {
         copy.showMidLine = true;
       }
@@ -452,7 +477,7 @@ function initApp() {
         ensureRectRatioConfigs(copy);
         copy.ratioConfigs.forEach(cfg => {
           cfg.showLine = true;
-          cfg.showLabel = true;
+          cfg.showLabel = false;
           cfg.labelPos = null;
         });
       }
@@ -467,7 +492,90 @@ function initApp() {
     updateStatusText();
     await persistCurrentDrawingsAndLabels();
     statusBadge.style.color = '#ffeb3b';
-    statusBadge.textContent = '🏷️ 已回復所有主圖價格標籤位置與顯示';
+    statusBadge.textContent = '🏷️ 已回復主圖高低/現價標籤，線圖數值維持待個別呼叫狀態';
+  }
+
+  // ===== 個別呼叫／切換顯示選取圖形或倍數線的數值與標籤 =====
+  async function callOrToggleSelectedLabels(target = selectedTarget) {
+    if (!target || target.kind !== 'shape') {
+      statusBadge.style.color = '#ffeb3b';
+      statusBadge.textContent = 'ℹ️ 請先點選線圖、量測線、四方形或清單項目，再按「呼叫標籤/數值」';
+      return;
+    }
+    const shape = cloudShapes[target.index];
+    if (!shape) return;
+
+    if (shape.type === 'textBox' || shape.type === 'vline' || shape.type === 'ellipse') {
+      statusBadge.style.color = '#90caf9';
+      statusBadge.textContent = `ℹ️ ${SHAPE_LABELS[shape.type] || shape.type} 無數值標籤可呼叫`;
+      return;
+    }
+
+    pushUndoSnapshot();
+    const copy = JSON.parse(JSON.stringify(shape));
+    copy.interval = currentInterval;
+
+    if (copy.type === 'rect') {
+      ensureRectRatioConfigs(copy);
+      if (target.subPart === 'ratioLine' || target.subPart === 'ratioLabel') {
+        const cfg = copy.ratioConfigs[target.ratioIdx];
+        if (cfg) {
+          cfg.showLine = true;
+          cfg.showLabel = !cfg.showLabel;
+        }
+      } else if (target.subPart === 'p1Label') {
+        copy.p1LabelHidden = !copy.p1LabelHidden;
+      } else if (target.subPart === 'p2Label') {
+        copy.p2LabelHidden = !copy.p2LabelHidden;
+      } else {
+        const anyLabelShown = copy.ratioConfigs.some(c => c.showLabel !== false) || !copy.p1LabelHidden || !copy.p2LabelHidden;
+        const nextShow = !anyLabelShown;
+        copy.ratioConfigs.forEach(c => {
+          c.showLine = true;
+          c.showLabel = nextShow;
+        });
+        copy.p1LabelHidden = !nextShow;
+        copy.p2LabelHidden = !nextShow;
+      }
+    } else if (copy.type === 'trend' || copy.type === 'ray') {
+      if (target.subPart === 'p1Label') {
+        copy.p1LabelHidden = !copy.p1LabelHidden;
+      } else if (target.subPart === 'p2Label') {
+        copy.p2LabelHidden = !copy.p2LabelHidden;
+      } else {
+        const anyShown = !copy.p1LabelHidden || !copy.p2LabelHidden;
+        copy.p1LabelHidden = anyShown;
+        copy.p2LabelHidden = anyShown;
+      }
+    } else if (copy.type === 'measure') {
+      if (target.subPart === 'p1Label') {
+        copy.p1LabelHidden = !copy.p1LabelHidden;
+      } else if (target.subPart === 'p2Label') {
+        copy.p2LabelHidden = !copy.p2LabelHidden;
+      } else if (target.subPart === 'measureLabel') {
+        copy.labelHidden = !copy.labelHidden;
+      } else {
+        const anyShown = !copy.p1LabelHidden || !copy.p2LabelHidden || !copy.labelHidden;
+        copy.p1LabelHidden = anyShown;
+        copy.p2LabelHidden = anyShown;
+        copy.labelHidden = anyShown;
+      }
+    } else if (copy.type === 'box') {
+      copy.showMidLine = true;
+      delete copy.midPricePos;
+    }
+
+    cloudShapes[target.index] = copy;
+    renderDrawings();
+    renderDrawingsList();
+    updateStatusText();
+    await persistCurrentDrawingsAndLabels();
+    statusBadge.style.color = '#ffeb3b';
+    statusBadge.textContent = '🏷️ 已更新所選線圖的數值/標籤顯示';
+  }
+
+  if (callLabelBtn) {
+    callLabelBtn.onclick = () => callOrToggleSelectedLabels(selectedTarget);
   }
 
   // ===== 自訂分類族群、內建固定非自選群組、排序、插入、命名、群組切換 =====
@@ -1193,7 +1301,7 @@ function initApp() {
     return (!Number.isNaN(w) && w >= 1 && w <= 10) ? w : 2;
   }
 
-  // ===== 價格標籤幾何輔助（不含垂直切線日期標籤） =====
+  // ===== 價格標籤幾何輔助（預設不主動顯示線圖數值，須由使用者個別呼叫） =====
   function makeBoxRect(centerX, centerY, text, isBadge = false) {
     drawCtx.save();
     drawCtx.font = isMobile() ? 'bold 10px sans-serif' : 'bold 11px sans-serif';
@@ -1219,7 +1327,7 @@ function initApp() {
     if (shape.type === 'trend' || shape.type === 'ray') {
       const p1 = pointToPixel(shape.p1);
       const p2 = pointToPixel(shape.p2);
-      if (p1 && !shape.p1LabelHidden) {
+      if (p1 && shape.p1LabelHidden === false) {
         const t1 = `${shape.p1.price}`;
         let cx1 = p1.x + 6 + 24;
         let cy1 = p1.y - 10;
@@ -1229,7 +1337,7 @@ function initApp() {
         }
         boxes.push({ subPart: 'p1Label', rect: makeBoxRect(cx1, cy1, t1, true), text: t1 });
       }
-      if (p2 && !shape.p2LabelHidden) {
+      if (p2 && shape.p2LabelHidden === false) {
         const t2 = `${shape.p2.price}`;
         let cx2 = p2.x + 6 + 24;
         let cy2 = p2.y - 10;
@@ -1247,7 +1355,7 @@ function initApp() {
       const p2 = pointToPixel(shape.p2);
       if (p1 && p2) {
         const left = Math.min(p1.x, p2.x);
-        if (!shape.p1LabelHidden) {
+        if (shape.p1LabelHidden === false) {
           const t1 = `起 ${shape.p1.price}`;
           let cx1 = left + 4 + 32;
           let cy1 = p1.y - 9;
@@ -1257,7 +1365,7 @@ function initApp() {
           }
           boxes.push({ subPart: 'p1Label', rect: makeBoxRect(cx1, cy1, t1, true), text: t1 });
         }
-        if (!shape.p2LabelHidden) {
+        if (shape.p2LabelHidden === false) {
           const t2 = `終 ${shape.p2.price}`;
           let cx2 = left + 4 + 32;
           let cy2 = p2.y + 9;
@@ -1274,7 +1382,7 @@ function initApp() {
     if (shape.type === 'measure') {
       const p1 = pointToPixel(shape.p1);
       const p2 = pointToPixel(shape.p2);
-      if (p1 && !shape.p1LabelHidden) {
+      if (p1 && shape.p1LabelHidden === false) {
         const t1 = `起 ${shape.p1.price}`;
         let cx1 = p1.x + 6 + 32;
         let cy1 = p1.y + 11;
@@ -1284,7 +1392,7 @@ function initApp() {
         }
         boxes.push({ subPart: 'p1Label', rect: makeBoxRect(cx1, cy1, t1, true), text: t1 });
       }
-      if (p2 && !shape.p2LabelHidden) {
+      if (p2 && shape.p2LabelHidden === false) {
         const t2 = `終 ${shape.p2.price}`;
         let cx2 = p2.x + 6 + 32;
         let cy2 = p2.y + 11;
@@ -1300,7 +1408,7 @@ function initApp() {
     return boxes;
   }
 
-  // ===== 四方形(倍數) 各倍率線與價格標籤幾何及顯示設定 =====
+  // ===== 四方形(倍數) 各倍率線與價格標籤幾何及顯示設定（預設只顯示倍率線，不顯示數字） =====
   const RECT_RATIO_PALETTE = ['#ffeb3b', '#00e5ff', '#ff9800', '#e040fb', '#69f0ae', '#ff5252'];
   function getRectRatioColor(boxColor, ratioIndex) {
     const normBox = String(boxColor || '#2962ff').trim().toLowerCase();
@@ -1329,7 +1437,7 @@ function initApp() {
     const result = ratios.map((r, rIdx) => {
       const cfg = configs[rIdx] || {};
       const showLine = cfg.showLine !== false;
-      const showLabel = cfg.showLabel !== false;
+      const showLabel = cfg.showLabel === true;
       const targetPrice = Number((shape.p2.price + diffFromEndToStart * r).toFixed(2));
       const py = candleSeries.priceToCoordinate(targetPrice);
       const lineClr = getRectRatioColor(baseColor, rIdx);
@@ -1470,7 +1578,7 @@ function initApp() {
   }
 
   function getMeasureLabelBoxRect(shape) {
-    if (shape?.labelHidden) return null;
+    if (shape?.labelHidden !== false) return null;
     const lp = pointToPixel(getMeasureLabelPoint(shape));
     if (!lp) return null;
     const stats = calcStartToTargetStats(shape.p1, shape.p2);
@@ -2620,8 +2728,6 @@ function initApp() {
         drawCtx.stroke();
         drawCtx.setLineDash([]);
         drawCtx.shadowBlur = 0;
-        const label = shape.p1.time ? fmtTime(shape.p1.time) : `idx:${Math.round(shape.p1.logical)}`;
-        drawTag(label, p1.x + 4, h - 18, color, 'left', false, isShapeHighlighted);
         if (isShapeHighlighted) drawHandle({ x: p1.x, y: h / 2 }, color);
       }
     } else if (shape.type === 'trend' || shape.type === 'ray') {
@@ -2692,11 +2798,13 @@ function initApp() {
           }
         });
 
-        const stats = calcStartToTargetStats(shape.p1, shape.p2);
-        const summaryLabel = `${stats.pctDisplay} | 差 ${stats.diffStr}`;
-        const labelPt = pointToPixel(getMeasureLabelPoint(shape));
-        if (labelPt && !shape.labelHidden) {
-          drawTag(summaryLabel, labelPt.x, labelPt.y, color, 'center', true, isShapeHighlighted || hlSubParts.has('measureLabel'));
+        if (shape.labelHidden === false) {
+          const stats = calcStartToTargetStats(shape.p1, shape.p2);
+          const summaryLabel = `${stats.pctDisplay} | 差 ${stats.diffStr}`;
+          const labelPt = pointToPixel(getMeasureLabelPoint(shape));
+          if (labelPt) {
+            drawTag(summaryLabel, labelPt.x, labelPt.y, color, 'center', true, isShapeHighlighted || hlSubParts.has('measureLabel'));
+          }
         }
         const boxes = getShapePriceLabelBoxes(shape);
         boxes.forEach(b => {
@@ -3048,14 +3156,18 @@ function initApp() {
     if (isDrawMode && pendingPoint && hoverPoint) {
       const tool = drawToolSelect.value;
       if (tool !== 'hline' && tool !== 'vline') {
-        drawSingleShape({
+        const previewShape = {
           type: tool,
           p1: pendingPoint,
           p2: hoverPoint,
           color: getActiveColor(),
           lineWidth: getActiveLineWidth(),
           ratios: getRatios()
-        }, true, {});
+        };
+        if (tool === 'rect') {
+          previewShape.ratioConfigs = getRatios().map(() => ({ showLine: true, showLabel: false }));
+        }
+        drawSingleShape(previewShape, true, {});
       }
     }
   }
@@ -3103,7 +3215,7 @@ function initApp() {
     const existing = Array.isArray(s.ratioConfigs) ? s.ratioConfigs : [];
     s.ratioConfigs = ratios.map((_, idx) => ({
       showLine: existing[idx]?.showLine !== false,
-      showLabel: existing[idx]?.showLabel !== false,
+      showLabel: existing[idx]?.showLabel === true,
       labelPos: existing[idx]?.labelPos ? { ...existing[idx].labelPos } : null
     }));
   }
@@ -3542,12 +3654,12 @@ function initApp() {
       if (i !== shapeIndex) return item;
       const copy = JSON.parse(JSON.stringify(item));
       copy.interval = currentInterval;
-      delete copy.p1LabelHidden;
-      delete copy.p2LabelHidden;
+      copy.p1LabelHidden = true;
+      copy.p2LabelHidden = true;
       ensureRectRatioConfigs(copy);
       copy.ratioConfigs.forEach(cfg => {
         cfg.showLine = true;
-        cfg.showLabel = true;
+        cfg.showLabel = false;
       });
       return copy;
     });
@@ -3581,18 +3693,18 @@ function initApp() {
       return `水平切線 @ ${item.price} (${item.lineWidth || 2}px)`;
     }
     const name = SHAPE_LABELS[item.type] || item.type;
-    if (subPart === 'p1Label') return `└ 起點價格標籤 @ ${item.p1?.price ?? '--'}`;
-    if (subPart === 'p2Label') return `└ 終點價格標籤 @ ${item.p2?.price ?? '--'}`;
+    if (subPart === 'p1Label') return `└ 起點數值 @ ${item.p1?.price ?? '--'}`;
+    if (subPart === 'p2Label') return `└ 終點數值 @ ${item.p2?.price ?? '--'}`;
     if (subPart === 'measureLabel') {
       const st = calcStartToTargetStats(item.p1, item.p2);
-      return `└ 量測百分比/差值標籤 ${st.pctDisplay} (${st.diffStr})`;
+      return `└ 量測數值 ${st.pctDisplay} (${st.diffStr})`;
     }
     if (item.type === 'rect' && (subPart === 'ratioLine' || subPart === 'ratioLabel') && ratioIdx != null) {
       const ratios = Array.isArray(item.ratios) && item.ratios.length ? item.ratios : getRatios();
       const r = ratios[ratioIdx];
       const targetPrice = Number((item.p2.price + (item.p1.price - item.p2.price) * r).toFixed(2));
-      const partName = subPart === 'ratioLine' ? '倍數線' : '倍數價格';
-      return `└ ${partName} ${r}x : ${targetPrice}`;
+      const partName = subPart === 'ratioLine' ? '倍數線' : '倍數數值';
+      return `└ ${partName} ${r}x (${targetPrice})`;
     }
     if (item.type === 'box' && subPart === 'midPrice') {
       const geo = getBoxMidGeometry(item);
@@ -3630,15 +3742,11 @@ function initApp() {
     });
     cloudShapes.forEach((item, index) => {
       items.push({ kind: 'shape', markerKey: null, index, subPart: null, ratioIdx: null, item });
-      if ((item.type === 'trend' || item.type === 'ray' || item.type === 'rect' || item.type === 'measure')) {
-        if (!item.p1LabelHidden) {
-          items.push({ kind: 'shape', markerKey: null, index, subPart: 'p1Label', ratioIdx: null, item });
-        }
-        if (!item.p2LabelHidden) {
-          items.push({ kind: 'shape', markerKey: null, index, subPart: 'p2Label', ratioIdx: null, item });
-        }
+      if (item.type === 'trend' || item.type === 'ray' || item.type === 'rect' || item.type === 'measure') {
+        items.push({ kind: 'shape', markerKey: null, index, subPart: 'p1Label', ratioIdx: null, item });
+        items.push({ kind: 'shape', markerKey: null, index, subPart: 'p2Label', ratioIdx: null, item });
       }
-      if (item.type === 'measure' && !item.labelHidden) {
+      if (item.type === 'measure') {
         items.push({ kind: 'shape', markerKey: null, index, subPart: 'measureLabel', ratioIdx: null, item });
       }
       if (item.type === 'box' && hasBoxMidLine(item)) {
@@ -3649,13 +3757,10 @@ function initApp() {
         const cfgs = Array.isArray(item.ratioConfigs) ? item.ratioConfigs : [];
         ratios.forEach((_, rIdx) => {
           const showLine = cfgs[rIdx]?.showLine !== false;
-          const showLabel = cfgs[rIdx]?.showLabel !== false;
           if (showLine) {
             items.push({ kind: 'shape', markerKey: null, index, subPart: 'ratioLine', ratioIdx: rIdx, item });
           }
-          if (showLabel) {
-            items.push({ kind: 'shape', markerKey: null, index, subPart: 'ratioLabel', ratioIdx: rIdx, item });
-          }
+          items.push({ kind: 'shape', markerKey: null, index, subPart: 'ratioLabel', ratioIdx: rIdx, item });
         });
       }
     });
@@ -3691,11 +3796,11 @@ function initApp() {
       if (!subPart && item?.type === 'rect') {
         const ratios = Array.isArray(item.ratios) && item.ratios.length ? item.ratios : getRatios();
         const cfgs = Array.isArray(item.ratioConfigs) ? item.ratioConfigs : [];
-        hasHiddenRatioPart = ratios.some((_, rIdx) => cfgs[rIdx]?.showLine === false || cfgs[rIdx]?.showLabel === false);
+        hasHiddenRatioPart = ratios.some((_, rIdx) => cfgs[rIdx]?.showLine === false);
       }
 
       const restoreBtnHtml = hasHiddenRatioPart
-        ? `<button class="item-restore-btn" data-index="${index}" style="background:#26324d;color:#90caf9;border:1px solid #3c4f7a;border-radius:4px;padding:2px 6px;font-size:11px;cursor:pointer;margin-right:4px;">恢復線/字</button>`
+        ? `<button class="item-restore-btn" data-index="${index}" style="background:#26324d;color:#90caf9;border:1px solid #3c4f7a;border-radius:4px;padding:2px 6px;font-size:11px;cursor:pointer;margin-right:4px;">恢復線</button>`
         : '';
 
       const desc = describeItem(kind, item, subPart, ratioIdx, markerKey);
@@ -4340,7 +4445,7 @@ function initApp() {
       const src = matchIdx !== -1 ? oldConfigs[matchIdx] : oldConfigs[idx];
       return {
         showLine: src?.showLine !== false,
-        showLabel: src?.showLabel !== false,
+        showLabel: src?.showLabel === true,
         labelPos: src?.labelPos ? { ...src.labelPos } : null
       };
     });
@@ -4565,6 +4670,10 @@ function initApp() {
         color,
         lineWidth
       };
+      if (tool === 'trend' || tool === 'ray' || tool === 'rect' || tool === 'measure') {
+        shape.p1LabelHidden = true;
+        shape.p2LabelHidden = true;
+      }
       if (tool === 'box') {
         shape.showMidLine = true;
       }
@@ -4573,11 +4682,12 @@ function initApp() {
         shape.ratios = ratios;
         shape.ratioConfigs = ratios.map(() => ({
           showLine: true,
-          showLabel: true,
+          showLabel: false,
           labelPos: null
         }));
       }
       if (tool === 'measure') {
+        shape.labelHidden = true;
         const midLogical = (p1.logical + p2.logical) / 2;
         const midPrice = (p1.price + p2.price) / 2;
         shape.labelPos = {
