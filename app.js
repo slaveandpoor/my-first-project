@@ -200,9 +200,9 @@ function initApp() {
   const noteCancelBtn = document.getElementById('note-cancel-btn');
   const noteConfirmBtn = document.getElementById('note-confirm-btn');
 
-  // ===== 一鍵回標準位置與大小按鈕 + 回復價格標籤按鈕 =====
+  // ===== 一鍵回標準位置與大小按鈕 + 工具列回復價格標籤按鈕 =====
   let resetViewBtn = document.getElementById('reset-view-btn');
-  let restoreLabelsBtn = document.getElementById('restore-labels-btn');
+  const restoreLabelsBtn = document.getElementById('restore-labels-btn');
   if (!resetViewBtn && chartsWrapper) {
     resetViewBtn = document.createElement('button');
     resetViewBtn.id = 'reset-view-btn';
@@ -225,30 +225,6 @@ function initApp() {
       boxShadow: '0 2px 8px rgba(0,0,0,0.35)'
     });
     document.body.appendChild(resetViewBtn);
-  }
-
-  if (!restoreLabelsBtn && chartsWrapper) {
-    restoreLabelsBtn = document.createElement('button');
-    restoreLabelsBtn.id = 'restore-labels-btn';
-    restoreLabelsBtn.type = 'button';
-    restoreLabelsBtn.textContent = '🏷️ 回復價格標籤';
-    restoreLabelsBtn.title = '回復所有被移動或刪除的主圖價格標籤';
-    Object.assign(restoreLabelsBtn.style, {
-      position: 'fixed',
-      right: '188px',
-      bottom: '34px',
-      zIndex: '35',
-      background: 'rgba(26, 31, 46, 0.92)',
-      color: '#ffeb3b',
-      border: '1px solid #4a5268',
-      borderRadius: '6px',
-      padding: '5px 10px',
-      fontSize: '12px',
-      fontWeight: '600',
-      cursor: 'pointer',
-      boxShadow: '0 2px 8px rgba(0,0,0,0.35)'
-    });
-    document.body.appendChild(restoreLabelsBtn);
   }
 
   // ===== 手機上下檔快捷切換按鈕（最左且往上避開日期） =====
