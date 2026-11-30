@@ -79,6 +79,50 @@ function initApp() {
   const noteCancelBtn = document.getElementById('note-cancel-btn');
   const noteConfirmBtn = document.getElementById('note-confirm-btn');
 
+  // ===== 週期順序與快捷鍵設定（含未還原與還原日線/週線） =====
+  const TF_ORDER = ['1mo', '1wk_adj', '1wk', '1d_adj', '1d', '60m'];
+  const TF_NAMES = {
+    '1mo': '月線',
+    '1wk_adj': '還原週線',
+    '1wk': '週線(未還原)',
+    '1d_adj': '還原日線',
+    '1d': '日線(未還原)',
+    '60m': '60分線'
+  };
+
+  function getBaseInterval(intv = currentInterval) {
+    if (window.MarketAPI?.parseIntervalMode) {
+      return window.MarketAPI.parseIntervalMode(intv).baseInterval;
+    }
+    return String(intv || '1d').endsWith('_adj') ? String(intv).slice(0, -4) : String(intv || '1d');
+  }
+
+  function ensureIntervalOptions() {
+    if (!intervalSelect) return;
+    const desired = [
+      { value: '1d', label: '日線(未還原)' },
+      { value: '1d_adj', label: '還原日線' },
+      { value: '1wk', label: '週線(未還原)' },
+      { value: '1wk_adj', label: '還原週線' },
+      { value: '1mo', label: '月線' },
+      { value: '60m', label: '60分線' }
+    ];
+    const existing = new Map([...intervalSelect.options].map(o => [o.value, o]));
+    desired.forEach(d => {
+      if (!existing.has(d.value)) {
+        const opt = document.createElement('option');
+        opt.value = d.value;
+        opt.textContent = d.label;
+        intervalSelect.appendChild(opt);
+      } else {
+        existing.get(d.value).textContent = d.label;
+      }
+    });
+    if (currentInterval && [...intervalSelect.options].some(o => o.value === currentInterval)) {
+      intervalSelect.value = currentInterval;
+    }
+  }
+
   // ===== 一鍵回標準位置與大小按鈕 =====
   let resetViewBtn = document.getElementById('reset-view-btn');
   if (!resetViewBtn && chartsWrapper) {
@@ -183,8 +227,9 @@ function initApp() {
   }
 
   function formatAxisTick(time) {
+    const baseIntv = getBaseInterval();
     if (typeof time === 'number') {
-      if (currentInterval === '1mo') {
+      if (baseIntv === '1mo') {
         const d = new Date(time * 1000);
         return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}`;
       }
@@ -192,21 +237,12 @@ function initApp() {
     }
     if (time && typeof time === 'object' && 'year' in time) {
       const mm = String(time.month).padStart(2, '0');
-      if (currentInterval === '1mo') return `${time.year}/${mm}`;
+      if (baseIntv === '1mo') return `${time.year}/${mm}`;
       const dd = String(time.day).padStart(2, '0');
       return `${time.year}/${mm}/${dd}`;
     }
     return String(time ?? '');
   }
-
-  // ===== 週期順序與快捷鍵設定 =====
-  const TF_ORDER = ['1mo', '1wk', '1d', '60m'];
-  const TF_NAMES = {
-    '1mo': '月線',
-    '1wk': '週線',
-    '1d': '日線',
-    '60m': '60分線'
-  };
 
   // ===== 各時段獨立繪圖儲存輔助 =====
   const getDrawDocRef = (sym = currentSymbol, intv = currentInterval) =>
@@ -347,7 +383,7 @@ function initApp() {
 
   function cycleTimeframe(delta) {
     let idx = TF_ORDER.indexOf(currentInterval);
-    if (idx === -1) idx = 2;
+    if (idx === -1) idx = 3;
     const nextIdx = Math.max(0, Math.min(TF_ORDER.length - 1, idx + delta));
     const nextTf = TF_ORDER[nextIdx];
     if (nextTf === currentInterval) return;
@@ -686,6 +722,9 @@ function initApp() {
   let mobileVerticalPanState = null;
   let mainScaleMargins = { top: 0.14, bottom: 0.08 };
 
+  ensureIntervalOptions();
+  currentInterval = intervalSelect.value || currentInterval;
+
   try {
     const cached = JSON.parse(localStorage.getItem(WL_LOCAL_KEY) || 'null');
     watchlistGroups = (Array.isArray(cached) && cached.length) ? cached : cloneDefaultWatchlist();
@@ -1020,13 +1059,14 @@ function initApp() {
   function applyDefaultVisibleRange(candles) {
     if (!candles || !candles.length) return;
     const total = candles.length;
+    const baseIntv = getBaseInterval();
     const defaultBarsMap = {
       '1mo': 120,
       '1wk': 130,
       '1d': 150,
       '60m': 160
     };
-    const showBars = defaultBarsMap[currentInterval] || 140;
+    const showBars = defaultBarsMap[baseIntv] || 140;
     if (total > showBars) {
       const range = { from: total - showBars, to: total + 2 };
       chart.timeScale().setVisibleLogicalRange(range);
@@ -1500,10 +1540,11 @@ function initApp() {
 
   function computeSubIndicators(candles, interval) {
     subDataMap = new Map();
-    const isMonth = interval === '1mo';
-    const isWeek = interval === '1wk';
-    const isMacdPeriod = interval === '1d' || interval === '60m';
-    const showTimeOnAxis = interval === '60m';
+    const baseIntv = getBaseInterval(interval);
+    const isMonth = baseIntv === '1mo';
+    const isWeek = baseIntv === '1wk';
+    const isMacdPeriod = baseIntv === '1d' || baseIntv === '60m';
+    const showTimeOnAxis = baseIntv === '60m';
 
     kdKSeries.setData([]);
     kdDSeries.setData([]);
@@ -1660,6 +1701,11 @@ function initApp() {
     }
   }
 
+  function getSubAnchorSeries() {
+    const baseIntv = getBaseInterval();
+    return baseIntv === '1mo' ? kdKSeries : (baseIntv === '1wk' ? bias6Series : macdDifSeries);
+  }
+
   function moveCrosshairToBarClose(idx) {
     if (!lastCandles.length) return;
     const clamped = Math.max(0, Math.min(lastCandles.length - 1, idx));
@@ -1684,8 +1730,7 @@ function initApp() {
     volChart.setCrosshairPosition(bar.volume, bar.time, volumeSeries);
     if (subIndicatorContainer.style.display !== 'none') {
       const subInfo = subDataMap.get(bar.time);
-      const anchorSeries = currentInterval === '1mo' ? kdKSeries : (currentInterval === '1wk' ? bias6Series : macdDifSeries);
-      subChart.setCrosshairPosition(subInfo ? subInfo.anchor : 0, bar.time, anchorSeries);
+      subChart.setCrosshairPosition(subInfo ? subInfo.anchor : 0, bar.time, getSubAnchorSeries());
     }
     syncingCross = false;
 
@@ -2453,7 +2498,7 @@ function initApp() {
       cloudLines[target.index] = { ...origItem, price: newPrice };
       syncPriceLinesStyle();
     } else if (target.kind === 'shape') {
-      if (mode === 'ratioLine') return; // 單獨選取倍數線時不位移整個框體，保留供移除操作
+      if (mode === 'ratioLine') return;
 
       const s = JSON.parse(JSON.stringify(origItem));
       if (mode === 'ratioLabel') {
@@ -3026,10 +3071,11 @@ function initApp() {
   const fmtTime = t => {
     const d = new Date(t * 1000);
     const ymd = formatYmd(t);
-    if (currentInterval === '1mo') {
+    const baseIntv = getBaseInterval();
+    if (baseIntv === '1mo') {
       return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}`;
     }
-    return currentInterval === '60m'
+    return baseIntv === '60m'
       ? `${ymd} ${String(d.getHours()).padStart(2, '0')}:00`
       : ymd;
   };
@@ -3219,8 +3265,7 @@ function initApp() {
       volChart.setCrosshairPosition(bar.volume, p.time, volumeSeries);
       if (subIndicatorContainer.style.display !== 'none') {
         const subInfo = subDataMap.get(bar.time);
-        const anchorSeries = currentInterval === '1mo' ? kdKSeries : (currentInterval === '1wk' ? bias6Series : macdDifSeries);
-        subChart.setCrosshairPosition(subInfo ? subInfo.anchor : 0, p.time, anchorSeries);
+        subChart.setCrosshairPosition(subInfo ? subInfo.anchor : 0, p.time, getSubAnchorSeries());
       }
     } else {
       activeSnapLabel = '';
