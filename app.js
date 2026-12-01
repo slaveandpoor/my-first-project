@@ -65,9 +65,9 @@ function initApp() {
   const wlLookupHint = document.getElementById('wl-lookup-hint');
   const wlGroupsContainer = document.getElementById('watchlist-groups-container');
 
-  // ===== 建立主圖範圍內的垂直切線與 mm/dd 日期標籤覆蓋層 =====
+  // ===== 動態建立跨主圖/成交量/最底層副圖的垂直切線與 mm/dd 日期標籤覆蓋層（上緣以主圖上緣為止） =====
   let vlineOverlayCanvas = document.getElementById('vline-sub-overlay');
-  if (!vlineOverlayCanvas && chartContainer) {
+  if (!vlineOverlayCanvas && chartsWrapper) {
     vlineOverlayCanvas = document.createElement('canvas');
     vlineOverlayCanvas.id = 'vline-sub-overlay';
     Object.assign(vlineOverlayCanvas.style, {
@@ -75,15 +75,12 @@ function initApp() {
       inset: '0',
       width: '100%',
       height: '100%',
-      zIndex: '7',
+      zIndex: '12',
       pointerEvents: 'none'
     });
-    chartContainer.appendChild(vlineOverlayCanvas);
-  } else if (vlineOverlayCanvas && chartContainer && vlineOverlayCanvas.parentElement !== chartContainer) {
-    chartContainer.appendChild(vlineOverlayCanvas);
+    chartsWrapper.appendChild(vlineOverlayCanvas);
   }
   const vlineOverlayCtx = vlineOverlayCanvas ? vlineOverlayCanvas.getContext('2d') : null;
-  // 儲存相對於 chartContainer 的命中框座標
   let lastRenderedVlineDateRects = [];
 
   // ===== 動態建立「群組快速切換列」（比照工具列：手機左右滑動；桌機項目多時顯示水平捲軸） =====
@@ -221,7 +218,6 @@ function initApp() {
   const noteCancelBtn = document.getElementById('note-cancel-btn');
   const noteConfirmBtn = document.getElementById('note-confirm-btn');
 
-  // 確保粗細選單支援 1px ~ 6px
   if (lineWidthSelect) {
     [1, 2, 3, 4, 5, 6].forEach(w => {
       if (![...lineWidthSelect.options].some(o => Number(o.value) === w)) {
@@ -233,7 +229,6 @@ function initApp() {
     });
   }
 
-  // ===== 一鍵回標準位置與大小按鈕 + 工具列回復價格標籤按鈕 =====
   let resetViewBtn = document.getElementById('reset-view-btn');
   const restoreLabelsBtn = document.getElementById('restore-labels-btn');
   if (!resetViewBtn && chartsWrapper) {
@@ -260,7 +255,6 @@ function initApp() {
     document.body.appendChild(resetViewBtn);
   }
 
-  // ===== 主圖左下角視角放大縮小鍵（"+" / "-"） =====
   let zoomControlsBar = document.getElementById('main-zoom-controls');
   let zoomInBtn = document.getElementById('zoom-in-btn');
   let zoomOutBtn = document.getElementById('zoom-out-btn');
@@ -316,7 +310,6 @@ function initApp() {
     chartContainer.appendChild(zoomControlsBar);
   }
 
-  // ===== 手機上下檔快捷切換按鈕（最左且往上避開日期） =====
   let mobileCycleBar = document.getElementById('mobile-cycle-bar');
   let prevStockBtn = document.getElementById('mobile-prev-stock-btn');
   let nextStockBtn = document.getElementById('mobile-next-stock-btn');
@@ -365,7 +358,6 @@ function initApp() {
     document.body.appendChild(mobileCycleBar);
   }
 
-  // ===== K 棒顏色規則：收 > 開 紅、收 < 開 綠、收 = 開 白 =====
   const COLOR_UP = '#ef5350';
   const COLOR_DOWN = '#26a69a';
   const COLOR_FLAT = '#ffffff';
@@ -384,7 +376,6 @@ function initApp() {
     return 'rgba(255, 255, 255, 0.85)';
   }
 
-  // ===== 日期格式化：yyyy/mm/dd 與 mm/dd =====
   function formatYmd(timestampSec) {
     const d = new Date(timestampSec * 1000);
     const yyyy = d.getFullYear();
@@ -417,7 +408,6 @@ function initApp() {
     return String(time ?? '');
   }
 
-  // ===== 週期順序與快捷鍵設定 =====
   const TF_ORDER = ['1mo', '1wk', '1d', '60m'];
   const TF_NAMES = {
     '1mo': '月線',
@@ -426,7 +416,6 @@ function initApp() {
     '60m': '60分線'
   };
 
-  // ===== 各時段獨立繪圖儲存輔助 =====
   const getDrawDocRef = (sym = currentSymbol, intv = currentInterval) =>
     db.collection('chart_drawings').doc(`${encodeURIComponent(sym)}__${intv}`);
 
@@ -453,7 +442,6 @@ function initApp() {
     });
   }
 
-  // ===== 撤銷 / 回復快照紀錄（支援移動與刪除回復） =====
   let undoStack = [];
   let markerLabelsState = {};
   let lastRenderedMarkerRects = { high: null, low: null, current: null };
@@ -566,7 +554,6 @@ function initApp() {
     statusBadge.textContent = '🏷️ 已回復所有主圖價格標籤位置與顯示';
   }
 
-  // ===== 自訂分類族群、內建固定非自選群組、排序、插入、命名、群組切換 =====
   const BUILTIN_GROUP_ID = 'grp_builtin_market';
   const DEFAULT_WATCHLIST_GROUPS = [
     {
@@ -812,7 +799,6 @@ function initApp() {
     return map;
   }
 
-  // ===== 上下檔循環範圍：只於目前群組內循環 =====
   function getCurrentGroupCycleSymbols() {
     ensureActiveGroupValid();
     const allGroups = getAllGroupsIncludingBuiltin();
@@ -2562,10 +2548,13 @@ function initApp() {
     }
     drawCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    if (vlineOverlayCanvas && vlineOverlayCtx) {
-      if (vlineOverlayCanvas.width !== w * dpr || vlineOverlayCanvas.height !== h * dpr) {
-        vlineOverlayCanvas.width = w * dpr;
-        vlineOverlayCanvas.height = h * dpr;
+    if (vlineOverlayCanvas && vlineOverlayCtx && chartsWrapper) {
+      const wrapRect = chartsWrapper.getBoundingClientRect();
+      const vw = Math.max(1, Math.floor(wrapRect.width));
+      const vh = Math.max(1, Math.floor(wrapRect.height));
+      if (vlineOverlayCanvas.width !== vw * dpr || vlineOverlayCanvas.height !== vh * dpr) {
+        vlineOverlayCanvas.width = vw * dpr;
+        vlineOverlayCanvas.height = vh * dpr;
       }
       vlineOverlayCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
@@ -2849,22 +2838,37 @@ function initApp() {
 
   function renderVerticalLinesOverlay() {
     lastRenderedVlineDateRects = [];
-    if (!vlineOverlayCanvas || !vlineOverlayCtx || !chartContainer) return;
-    const mainW = chartContainer.clientWidth;
-    const mainH = chartContainer.clientHeight;
-    const plotW = Math.max(0, mainW - getPriceScaleWidth());
+    if (!vlineOverlayCanvas || !vlineOverlayCtx || !chartsWrapper) return;
+    const wrapRect = chartsWrapper.getBoundingClientRect();
+    const mainRect = chartContainer.getBoundingClientRect();
+    const totalW = wrapRect.width;
+    const totalH = wrapRect.height;
+    const plotW = Math.max(0, totalW - getPriceScaleWidth());
 
-    vlineOverlayCtx.clearRect(0, 0, mainW, mainH);
-    if (!lastCandles.length || mainH <= 0) return;
+    vlineOverlayCtx.clearRect(0, 0, totalW, totalH);
+    if (!lastCandles.length || totalH <= 0) return;
 
-    const topY = 0;
-    const bottomY = mainH;
+    // 垂直切線起點：主圖上緣為止，不往上延伸到工具列或群組切換列
+    const mainTopInWrap = Math.max(0, mainRect.top - wrapRect.top);
+    const mainOffsetY = mainRect.top - wrapRect.top;
+
+    // 垂直切線終點：最底層副圖「繪圖區最下方線」（不含最底下的 yyyy/mm/dd 時間刻度列）
+    const hasSub = subIndicatorContainer.style.display !== 'none';
+    const bottomChartEl = hasSub ? subIndicatorContainer : volumeContainer;
+    const bottomChartApi = hasSub ? subChart : volChart;
+    const bottomRect = bottomChartEl.getBoundingClientRect();
+    const timeAxisH = Math.max(20, Math.round(bottomChartApi.timeScale().height?.() || 26));
+    const bottomPanePlotBottom = Math.max(
+      mainTopInWrap + 20,
+      Math.min(totalH - 4, (bottomRect.bottom - wrapRect.top) - timeAxisH)
+    );
+
     const tagH = 17;
-    const dateLabelCenterY = Math.max(tagH / 2 + 2, bottomY - tagH / 2 - 2);
+    const dateLabelCenterY = bottomPanePlotBottom - tagH / 2 + 4;
 
     vlineOverlayCtx.save();
     vlineOverlayCtx.beginPath();
-    vlineOverlayCtx.rect(0, topY, plotW, mainH);
+    vlineOverlayCtx.rect(0, mainTopInWrap, plotW, Math.max(0, bottomPanePlotBottom + 6 - mainTopInWrap));
     vlineOverlayCtx.clip();
 
     const drawVlineItem = (shape, shapeIndex, isPreview, isHighlighted) => {
@@ -2882,17 +2886,19 @@ function initApp() {
         vlineOverlayCtx.shadowBlur = 8;
       }
       vlineOverlayCtx.beginPath();
-      vlineOverlayCtx.moveTo(p1.x, topY);
-      vlineOverlayCtx.lineTo(p1.x, bottomY);
+      vlineOverlayCtx.moveTo(p1.x, mainTopInWrap);
+      vlineOverlayCtx.lineTo(p1.x, bottomPanePlotBottom);
       vlineOverlayCtx.stroke();
       vlineOverlayCtx.restore();
 
       const resolvedTime = shape.p1?.time ?? logicalToTime(shape.p1?.logical);
       const dateText = resolvedTime ? formatMmDd(resolvedTime) : `idx:${Math.round(shape.p1?.logical ?? 0)}`;
-      const rect = drawTag(dateText, p1.x, dateLabelCenterY, color, 'center', true, isHighlighted, vlineOverlayCtx, isHighlighted ? 0.78 : 0.55);
+      const rect = drawTag(dateText, p1.x, dateLabelCenterY, color, 'center', true, isHighlighted, vlineOverlayCtx, isHighlighted ? 0.72 : 0.45);
       if (!isPreview && shapeIndex != null) {
         lastRenderedVlineDateRects.push({
           ...rect,
+          y: rect.y - mainOffsetY,
+          centerY: rect.centerY - mainOffsetY,
           shapeIndex
         });
       }
