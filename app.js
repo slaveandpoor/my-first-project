@@ -558,7 +558,8 @@ function initApp() {
     statusBadge.textContent = '🏷️ 已回復所有主圖價格標籤位置與顯示';
   }
 
-  const BUILTIN_GROUP_ID = 'grp_builtin_market';
+  const BUILTIN_GROUP_PREFIX = 'grp_builtin_';
+  const BUILTIN_ORDER_LOCAL_KEY = 'builtin_group_order_v1';
   const DEFAULT_WATCHLIST_GROUPS = [
     {
       id: 'grp_us_giants',
@@ -583,7 +584,8 @@ function initApp() {
   ];
   const WL_LOCAL_KEY = 'market_watchlist_groups_v1';
   let watchlistGroups = [];
-  let builtinMarketGroup = { id: BUILTIN_GROUP_ID, name: '📊 內建市場標的', isBuiltin: true, items: [] };
+  let builtinMarketGroups = [];
+  let builtinGroupOrder = [];
   let activeGroupId = null;
   let watchlistInitialized = false;
   let lookupSeq = 0;
@@ -595,24 +597,100 @@ function initApp() {
     return s;
   };
 
-  function buildBuiltinMarketGroup() {
-    const items = [];
-    const seen = new Set();
+  function slugifyBuiltinGroupId(label) {
+    const clean = String(label || 'market')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9\u4e00-\u9fff]+/g, '_')
+      .replace(/^_+|_+$/g, '');
+    return `${BUILTIN_GROUP_PREFIX}${clean || 'default'}`;
+  }
+
+  function loadLocalBuiltinOrder() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(BUILTIN_ORDER_LOCAL_KEY) || 'null');
+      return Array.isArray(raw) ? raw.filter(Boolean) : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function saveLocalBuiltinOrder() {
+    try {
+      localStorage.setItem(BUILTIN_ORDER_LOCAL_KEY, JSON.stringify(builtinGroupOrder));
+    } catch (e) {}
+  }
+
+  async function saveBuiltinGroupOrder() {
+    builtinGroupOrder = builtinMarketGroups.map(g => g.id);
+    saveLocalBuiltinOrder();
+    renderGroupSwitcherBar();
+    if (watchlistBackdrop?.classList.contains('open')) {
+      renderWatchlistManagerModal();
+    }
+    try {
+      await db.collection('user_settings').doc('builtin_group_order_v1').set({
+        order: builtinGroupOrder,
+        updatedAt: Date.now()
+      }, { merge: true });
+    } catch (e) {
+      console.warn('同步固定群組順序失敗:', e);
+    }
+  }
+
+  function applyBuiltinGroupOrder() {
+    if (!builtinMarketGroups.length) return;
+    if (!builtinGroupOrder.length) {
+      builtinGroupOrder = builtinMarketGroups.map(g => g.id);
+    }
+    const orderMap = new Map(builtinGroupOrder.map((id, idx) => [id, idx]));
+    builtinMarketGroups.sort((a, b) => {
+      const ia = orderMap.has(a.id) ? orderMap.get(a.id) : 9999;
+      const ib = orderMap.has(b.id) ? orderMap.get(b.id) : 9999;
+      if (ia !== ib) return ia - ib;
+      return a._origIdx - b._origIdx;
+    });
+    builtinGroupOrder = builtinMarketGroups.map(g => g.id);
+    saveLocalBuiltinOrder();
+  }
+
+  function buildBuiltinMarketGroups() {
+    const groupsById = new Map();
+    const orderedIds = [];
+    const seenInGroup = new Map();
+
+    const ensureGroup = rawLabel => {
+      const catLabel = String(rawLabel || '內建市場標的').trim() || '內建市場標的';
+      const id = slugifyBuiltinGroupId(catLabel);
+      if (!groupsById.has(id)) {
+        groupsById.set(id, {
+          id,
+          name: catLabel,
+          isBuiltin: true,
+          items: [],
+          _origIdx: orderedIds.length
+        });
+        seenInGroup.set(id, new Set());
+        orderedIds.push(id);
+      }
+      return groupsById.get(id);
+    };
 
     if (symbolSelect) {
       const optgroups = symbolSelect.querySelectorAll('optgroup');
       optgroups.forEach(og => {
         if (og.dataset.customWl === '1' || og.id === 'fav-group') return;
-        const subCategory = og.label || '市場標的';
+        const grp = ensureGroup(og.label || '內建市場標的');
+        const seen = seenInGroup.get(grp.id);
         og.querySelectorAll('option').forEach(opt => {
           if (!opt.value) return;
           const sym = normalizeSymbolCode(opt.value);
           if (!sym || seen.has(sym)) return;
           seen.add(sym);
-          items.push({
+          grp.items.push({
             symbol: sym,
             label: opt.textContent || sym,
-            category: subCategory
+            category: grp.name
           });
         });
       });
@@ -621,34 +699,41 @@ function initApp() {
         if (!opt.value) return;
         const parentOg = opt.parentElement?.tagName === 'OPTGROUP' ? opt.parentElement : null;
         if (parentOg?.dataset.customWl === '1' || parentOg?.id === 'fav-group') return;
+        const grp = ensureGroup(parentOg?.label || '內建市場標的');
+        const seen = seenInGroup.get(grp.id);
         const sym = normalizeSymbolCode(opt.value);
         if (!sym || seen.has(sym)) return;
         seen.add(sym);
-        items.push({
+        grp.items.push({
           symbol: sym,
           label: opt.textContent || sym,
-          category: parentOg?.label || '市場標的'
+          category: grp.name
         });
       });
     }
 
-    builtinMarketGroup = {
-      id: BUILTIN_GROUP_ID,
-      name: '📊 內建市場標的',
-      isBuiltin: true,
-      items
-    };
+    if (!orderedIds.length) {
+      const fallback = ensureGroup('內建市場標的');
+      groupsById.set(fallback.id, fallback);
+    }
+
+    builtinMarketGroups = orderedIds.map(id => groupsById.get(id));
+    applyBuiltinGroupOrder();
   }
 
   function getAllGroupsIncludingBuiltin() {
-    return [builtinMarketGroup, ...watchlistGroups];
+    return [...builtinMarketGroups, ...watchlistGroups];
+  }
+
+  function getFallbackBuiltinGroupId() {
+    return builtinMarketGroups[0]?.id || `${BUILTIN_GROUP_PREFIX}default`;
   }
 
   function ensureActiveGroupValid() {
     const allGroups = getAllGroupsIncludingBuiltin();
     if (!activeGroupId || !allGroups.some(g => g.id === activeGroupId)) {
       const matched = findWatchlistItem(currentSymbol);
-      activeGroupId = matched ? matched.group.id : BUILTIN_GROUP_ID;
+      activeGroupId = matched ? matched.group.id : getFallbackBuiltinGroupId();
     }
   }
 
@@ -806,7 +891,7 @@ function initApp() {
   function getCurrentGroupCycleSymbols() {
     ensureActiveGroupValid();
     const allGroups = getAllGroupsIncludingBuiltin();
-    const activeGrp = allGroups.find(g => g.id === activeGroupId) || builtinMarketGroup;
+    const activeGrp = allGroups.find(g => g.id === activeGroupId) || builtinMarketGroups[0] || { name: '內建市場標的', items: [] };
     const list = [];
     const seen = new Set();
 
@@ -880,6 +965,19 @@ function initApp() {
     for (let gIdx = 0; gIdx < watchlistGroups.length; gIdx++) {
       const grp = watchlistGroups[gIdx];
       if (groupId && grp.id !== groupId) continue;
+      const items = grp.items || [];
+      const iIdx = items.findIndex(it => normalizeSymbolCode(it.symbol) === target);
+      if (iIdx !== -1) {
+        return { gIdx, iIdx, group: grp, item: items[iIdx] };
+      }
+    }
+    return null;
+  }
+
+  function findBuiltinWatchlistItem(symbol) {
+    const target = normalizeSymbolCode(symbol);
+    for (let gIdx = 0; gIdx < builtinMarketGroups.length; gIdx++) {
+      const grp = builtinMarketGroups[gIdx];
       const items = grp.items || [];
       const iIdx = items.findIndex(it => normalizeSymbolCode(it.symbol) === target);
       if (iIdx !== -1) {
@@ -969,48 +1067,77 @@ function initApp() {
 
     wlGroupsContainer.innerHTML = '';
 
-    const builtinCard = document.createElement('div');
-    builtinCard.className = 'wl-group-card';
-    const bHead = document.createElement('div');
-    bHead.className = 'wl-group-head';
-    const bTitle = document.createElement('div');
-    bTitle.className = 'wl-group-title';
-    bTitle.textContent = `${builtinMarketGroup.name}（固定內建 · ${(builtinMarketGroup.items || []).length}）`;
-    const bSwitchBtn = document.createElement('button');
-    bSwitchBtn.className = 'wl-mini-btn';
-    bSwitchBtn.textContent = '▶ 切至此群組第1檔';
-    bSwitchBtn.onclick = () => {
-      watchlistBackdrop.classList.remove('open');
-      switchToGroupFirstStock(BUILTIN_GROUP_ID);
-    };
-    bHead.append(bTitle, bSwitchBtn);
-    builtinCard.appendChild(bHead);
+    // 固定群組：依不同群組獨立分類，且固定群組可調整前後位置，群組內股票順序與其餘不變
+    builtinMarketGroups.forEach((bGrp, bIdx) => {
+      const builtinCard = document.createElement('div');
+      builtinCard.className = 'wl-group-card';
 
-    const bItemsWrap = document.createElement('div');
-    bItemsWrap.className = 'wl-items';
-    (builtinMarketGroup.items || []).forEach((it, iIdx) => {
-      const row = document.createElement('div');
-      row.className = 'wl-item-row';
-      const left = document.createElement('div');
-      left.className = 'wl-item-left';
-      const badge = document.createElement('span');
-      badge.className = 'wl-sym-badge';
-      badge.textContent = `${iIdx + 1}. ${it.symbol}`;
-      badge.onclick = () => {
-        activeGroupId = BUILTIN_GROUP_ID;
-        renderGroupSwitcherBar();
-        watchlistBackdrop.classList.remove('open');
-        switchSymbol(it.symbol);
+      const bHead = document.createElement('div');
+      bHead.className = 'wl-group-head';
+
+      const bTitle = document.createElement('div');
+      bTitle.className = 'wl-group-title';
+      bTitle.textContent = `${bGrp.name}（固定內建 · ${(bGrp.items || []).length}）`;
+
+      const bActions = document.createElement('div');
+      bActions.className = 'wl-group-actions';
+
+      const bUpBtn = document.createElement('button');
+      bUpBtn.className = 'wl-mini-btn';
+      bUpBtn.textContent = '↑ 群組前移';
+      bUpBtn.disabled = bIdx === 0;
+      bUpBtn.onclick = async () => {
+        [builtinMarketGroups[bIdx - 1], builtinMarketGroups[bIdx]] = [builtinMarketGroups[bIdx], builtinMarketGroups[bIdx - 1]];
+        await saveBuiltinGroupOrder();
       };
-      const nameSpan = document.createElement('span');
-      nameSpan.className = 'wl-name-text';
-      nameSpan.textContent = `${it.label || it.symbol}  [${it.category || '市場標的'}]`;
-      left.append(badge, nameSpan);
-      row.appendChild(left);
-      bItemsWrap.appendChild(row);
+
+      const bDownBtn = document.createElement('button');
+      bDownBtn.className = 'wl-mini-btn';
+      bDownBtn.textContent = '↓ 群組後移';
+      bDownBtn.disabled = bIdx === builtinMarketGroups.length - 1;
+      bDownBtn.onclick = async () => {
+        [builtinMarketGroups[bIdx + 1], builtinMarketGroups[bIdx]] = [builtinMarketGroups[bIdx], builtinMarketGroups[bIdx + 1]];
+        await saveBuiltinGroupOrder();
+      };
+
+      const bSwitchBtn = document.createElement('button');
+      bSwitchBtn.className = 'wl-mini-btn';
+      bSwitchBtn.textContent = '▶ 切至此群組第1檔';
+      bSwitchBtn.onclick = () => {
+        watchlistBackdrop.classList.remove('open');
+        switchToGroupFirstStock(bGrp.id);
+      };
+
+      bActions.append(bUpBtn, bDownBtn, bSwitchBtn);
+      bHead.append(bTitle, bActions);
+      builtinCard.appendChild(bHead);
+
+      const bItemsWrap = document.createElement('div');
+      bItemsWrap.className = 'wl-items';
+      (bGrp.items || []).forEach((it, iIdx) => {
+        const row = document.createElement('div');
+        row.className = 'wl-item-row';
+        const left = document.createElement('div');
+        left.className = 'wl-item-left';
+        const badge = document.createElement('span');
+        badge.className = 'wl-sym-badge';
+        badge.textContent = `${iIdx + 1}. ${it.symbol}`;
+        badge.onclick = () => {
+          activeGroupId = bGrp.id;
+          renderGroupSwitcherBar();
+          watchlistBackdrop.classList.remove('open');
+          switchSymbol(it.symbol);
+        };
+        const nameSpan = document.createElement('span');
+        nameSpan.className = 'wl-name-text';
+        nameSpan.textContent = it.label || it.symbol;
+        left.append(badge, nameSpan);
+        row.appendChild(left);
+        bItemsWrap.appendChild(row);
+      });
+      builtinCard.appendChild(bItemsWrap);
+      wlGroupsContainer.appendChild(builtinCard);
     });
-    builtinCard.appendChild(bItemsWrap);
-    wlGroupsContainer.appendChild(builtinCard);
 
     watchlistGroups.forEach((grp, gIdx) => {
       const card = document.createElement('div');
@@ -1071,7 +1198,7 @@ function initApp() {
         if (watchlistGroups.length === 0) {
           watchlistGroups.push({ id: 'grp_' + Date.now(), name: '預設自選', items: [] });
         }
-        if (activeGroupId === grp.id) activeGroupId = BUILTIN_GROUP_ID;
+        if (activeGroupId === grp.id) activeGroupId = getFallbackBuiltinGroupId();
         pendingInsertAfterIndex = null;
         await saveWatchlistGroups();
       };
@@ -1260,7 +1387,8 @@ function initApp() {
   } catch (e) {
     watchlistGroups = cloneDefaultWatchlist();
   }
-  buildBuiltinMarketGroup();
+  builtinGroupOrder = loadLocalBuiltinOrder();
+  buildBuiltinMarketGroups();
   favMap = getFlatFavMap();
   renderWatchlistDropdown();
   renderGroupSwitcherBar();
@@ -2852,12 +2980,10 @@ function initApp() {
     vlineOverlayCtx.clearRect(0, 0, totalW, totalH);
     if (!lastCandles.length || totalH <= 0) return;
 
-    // 垂直切線起點：嚴格以主圖上緣為界，不向上越過主圖上緣進入上方工具列或群組切換列
     const rawMainTop = mainRect.top - wrapRect.top;
     const mainTopInWrap = Math.max(0, Math.min(totalH - 20, rawMainTop));
     const mainOffsetY = rawMainTop;
 
-    // 垂直切線終點：最底層副圖「繪圖區最下方線」（不含最底下的 yyyy/mm/dd 時間刻度列）
     const hasSub = subIndicatorContainer.style.display !== 'none';
     const bottomChartEl = hasSub ? subIndicatorContainer : volumeContainer;
     const bottomChartApi = hasSub ? subChart : volChart;
@@ -4453,6 +4579,17 @@ function initApp() {
     syncingCross = false;
   });
 
+  db.collection('user_settings').doc('builtin_group_order_v1').onSnapshot(doc => {
+    if (doc.exists && Array.isArray(doc.data().order) && doc.data().order.length > 0) {
+      builtinGroupOrder = doc.data().order;
+      applyBuiltinGroupOrder();
+      renderGroupSwitcherBar();
+      if (watchlistBackdrop?.classList.contains('open')) {
+        renderWatchlistManagerModal();
+      }
+    }
+  });
+
   db.collection('user_settings').doc('watchlist_groups_v1').onSnapshot(async doc => {
     if (doc.exists && Array.isArray(doc.data().groups) && doc.data().groups.length > 0) {
       watchlistGroups = doc.data().groups;
@@ -4567,12 +4704,13 @@ function initApp() {
         currentSymbol = res.sym;
         lastCandles = window.MarketAPI.normalizeCandlesForInterval(res.data, intv);
         const customMatch = findWatchlistItem(currentSymbol);
-        currentName = customMatch?.item?.label || await window.MarketAPI.fetchChineseName(currentSymbol, symbolSelect, favMap);
+        const builtinMatch = findBuiltinWatchlistItem(currentSymbol);
+        currentName = customMatch?.item?.label || builtinMatch?.item?.label || await window.MarketAPI.fetchChineseName(currentSymbol, symbolSelect, favMap);
 
         const curGroupItems = (getAllGroupsIncludingBuiltin().find(g => g.id === activeGroupId)?.items || []);
         const inActiveGroup = curGroupItems.some(it => normalizeSymbolCode(it.symbol) === normalizeSymbolCode(currentSymbol));
         if (!inActiveGroup) {
-          activeGroupId = customMatch ? customMatch.group.id : BUILTIN_GROUP_ID;
+          activeGroupId = customMatch ? customMatch.group.id : (builtinMatch ? builtinMatch.group.id : getFallbackBuiltinGroupId());
           renderGroupSwitcherBar();
         }
 
@@ -5106,7 +5244,8 @@ function initApp() {
       .some(it => normalizeSymbolCode(it.symbol) === val);
     if (!inActive) {
       const wlMatch = findWatchlistItem(val);
-      activeGroupId = wlMatch ? wlMatch.group.id : BUILTIN_GROUP_ID;
+      const biMatch = findBuiltinWatchlistItem(val);
+      activeGroupId = wlMatch ? wlMatch.group.id : (biMatch ? biMatch.group.id : getFallbackBuiltinGroupId());
       renderGroupSwitcherBar();
     }
     switchSymbol(e.target.value);
