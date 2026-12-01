@@ -466,7 +466,36 @@ function initApp() {
         return {
           ...s,
           showMidLine: s.showMidLine !== false,
-          showMidPrice: s.showMidPrice !== false
+          showMidPrice: Boolean(s.showMidPrice)
+        };
+      }
+      if (s?.type === 'rect') {
+        const ratios = Array.isArray(s.ratios) && s.ratios.length ? s.ratios : getRatios();
+        const cfgs = Array.isArray(s.ratioConfigs) ? s.ratioConfigs : [];
+        return {
+          ...s,
+          p1LabelHidden: s.p1LabelHidden !== undefined ? Boolean(s.p1LabelHidden) : true,
+          p2LabelHidden: s.p2LabelHidden !== undefined ? Boolean(s.p2LabelHidden) : true,
+          ratioConfigs: ratios.map((_, idx) => ({
+            showLine: cfgs[idx]?.showLine !== false,
+            showLabel: Boolean(cfgs[idx]?.showLabel),
+            labelPos: cfgs[idx]?.labelPos ? { ...cfgs[idx].labelPos } : null
+          }))
+        };
+      }
+      if (s?.type === 'trend' || s?.type === 'ray') {
+        return {
+          ...s,
+          p1LabelHidden: s.p1LabelHidden !== undefined ? Boolean(s.p1LabelHidden) : true,
+          p2LabelHidden: s.p2LabelHidden !== undefined ? Boolean(s.p2LabelHidden) : true
+        };
+      }
+      if (s?.type === 'measure') {
+        return {
+          ...s,
+          p1LabelHidden: s.p1LabelHidden !== undefined ? Boolean(s.p1LabelHidden) : true,
+          p2LabelHidden: s.p2LabelHidden !== undefined ? Boolean(s.p2LabelHidden) : true,
+          labelHidden: Boolean(s.labelHidden)
         };
       }
       return s;
@@ -600,6 +629,110 @@ function initApp() {
     await persistCurrentDrawingsAndLabels();
     statusBadge.style.color = '#ffeb3b';
     statusBadge.textContent = '🏷️ 已回復所有主圖價格標籤位置與顯示';
+  }
+
+  // ===== 桌機滑鼠雙擊快速呼叫點擊處數值（手機不啟用此功能） =====
+  async function recallValueAtDesktopDoubleClick(shapeIndex, mx, my) {
+    if (isMobile() || isDrawMode) return;
+    const shape = cloudShapes[shapeIndex];
+    if (!shape) return;
+    const clickPt = pixelToPoint(mx, my);
+    if (!clickPt) return;
+
+    pushUndoSnapshot();
+    const copy = JSON.parse(JSON.stringify(shape));
+    copy.interval = currentInterval;
+    let calledDesc = '';
+
+    if (copy.type === 'trend' || copy.type === 'ray') {
+      const p1 = pointToPixel(copy.p1);
+      const p2 = pointToPixel(copy.p2);
+      const d1 = p1 ? Math.hypot(mx - p1.x, my - p1.y) : Infinity;
+      const d2 = p2 ? Math.hypot(mx - p2.x, my - p2.y) : Infinity;
+      const useP1 = d1 <= d2;
+      if (useP1) {
+        copy.p1LabelHidden = false;
+        copy.p1LabelPos = { logical: clickPt.logical, time: clickPt.time, price: clickPt.price };
+        calledDesc = `起點價格 ${copy.p1.price}`;
+      } else {
+        copy.p2LabelHidden = false;
+        copy.p2LabelPos = { logical: clickPt.logical, time: clickPt.time, price: clickPt.price };
+        calledDesc = `終點價格 ${copy.p2.price}`;
+      }
+    } else if (copy.type === 'measure') {
+      const p1 = pointToPixel(copy.p1);
+      const p2 = pointToPixel(copy.p2);
+      const d1 = p1 ? Math.hypot(mx - p1.x, my - p1.y) : Infinity;
+      const d2 = p2 ? Math.hypot(mx - p2.x, my - p2.y) : Infinity;
+      if (d1 <= d2) {
+        copy.p1LabelHidden = false;
+        copy.p1LabelPos = { logical: clickPt.logical, time: clickPt.time, price: clickPt.price };
+        calledDesc = `起點價格 ${copy.p1.price}`;
+      } else {
+        copy.p2LabelHidden = false;
+        copy.p2LabelPos = { logical: clickPt.logical, time: clickPt.time, price: clickPt.price };
+        calledDesc = `終點價格 ${copy.p2.price}`;
+      }
+    } else if (copy.type === 'box') {
+      copy.showMidPrice = true;
+      copy.midPricePos = { logical: clickPt.logical, time: clickPt.time, price: clickPt.price };
+      const geo = getBoxMidGeometry(copy);
+      calledDesc = `1/2 價格 ${geo?.midPrice ?? clickPt.price}`;
+    } else if (copy.type === 'rect') {
+      ensureRectRatioConfigs(copy);
+      const items = getRectRatioItems(copy);
+      let bestRatioItem = null;
+      let bestDist = Infinity;
+      items.forEach(it => {
+        if (it.py !== null) {
+          const dist = Math.abs(my - it.py);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestRatioItem = it;
+          }
+        }
+      });
+      const p1 = pointToPixel(copy.p1);
+      const p2 = pointToPixel(copy.p2);
+      const epDist = Math.min(
+        p1 ? Math.hypot(mx - p1.x, my - p1.y) : Infinity,
+        p2 ? Math.hypot(mx - p2.x, my - p2.y) : Infinity
+      );
+      if (bestRatioItem && bestDist <= epDist + 10) {
+        const cfg = copy.ratioConfigs[bestRatioItem.ratioIdx];
+        if (cfg) {
+          cfg.showLabel = true;
+          cfg.labelPos = { logical: clickPt.logical, time: clickPt.time, price: clickPt.price };
+          calledDesc = `${bestRatioItem.ratio}x : ${bestRatioItem.targetPrice}`;
+        }
+      } else {
+        const d1 = p1 ? Math.hypot(mx - p1.x, my - p1.y) : Infinity;
+        const d2 = p2 ? Math.hypot(mx - p2.x, my - p2.y) : Infinity;
+        if (d1 <= d2) {
+          copy.p1LabelHidden = false;
+          copy.p1LabelPos = { logical: clickPt.logical, time: clickPt.time, price: clickPt.price };
+          calledDesc = `起點價格 ${copy.p1.price}`;
+        } else {
+          copy.p2LabelHidden = false;
+          copy.p2LabelPos = { logical: clickPt.logical, time: clickPt.time, price: clickPt.price };
+          calledDesc = `終點價格 ${copy.p2.price}`;
+        }
+      }
+    } else {
+      undoStack.pop();
+      return;
+    }
+
+    cloudShapes = cloudShapes.map((s, i) => i === shapeIndex ? copy : s);
+    setSelectedTarget({ kind: 'shape', index: shapeIndex });
+    renderDrawings();
+    renderDrawingsList();
+    updateStatusText();
+    await persistCurrentDrawingsAndLabels();
+    if (calledDesc) {
+      statusBadge.style.color = '#ffeb3b';
+      statusBadge.textContent = `🔢 已呼叫數值：${calledDesc}`;
+    }
   }
 
   const BUILTIN_GROUP_PREFIX = 'grp_builtin_';
@@ -1679,7 +1812,7 @@ function initApp() {
     const result = ratios.map((r, rIdx) => {
       const cfg = configs[rIdx] || {};
       const showLine = cfg.showLine !== false;
-      const showLabel = cfg.showLabel !== false;
+      const showLabel = Boolean(cfg.showLabel);
       const targetPrice = Number((shape.p2.price + diffFromEndToStart * r).toFixed(2));
       const py = candleSeries.priceToCoordinate(targetPrice);
       const lineClr = getRectRatioColor(baseColor, rIdx);
@@ -1732,7 +1865,7 @@ function initApp() {
   }
 
   function hasBoxMidPrice(shape) {
-    return shape?.type === 'box' && shape.showMidPrice !== false;
+    return shape?.type === 'box' && Boolean(shape.showMidPrice);
   }
 
   function getBoxMidLineColor(shape) {
@@ -1768,9 +1901,7 @@ function initApp() {
       }
     }
 
-    const displayPrice = shape.midPricePos?.price != null
-      ? Number(Number(shape.midPricePos.price).toFixed(2))
-      : midPrice;
+    const displayPrice = midPrice;
     const labelText = (showPrice && displayPrice != null) ? `${displayPrice}` : '';
 
     drawCtx.save();
@@ -3691,7 +3822,10 @@ function initApp() {
           p2: hoverPoint,
           color: getActiveColor(),
           lineWidth: getActiveLineWidth(),
-          ratios: getRatios()
+          ratios: getRatios(),
+          p1LabelHidden: true,
+          p2LabelHidden: true,
+          showMidPrice: false
         }, true, {});
       }
     }
@@ -3732,7 +3866,7 @@ function initApp() {
     const existing = Array.isArray(s.ratioConfigs) ? s.ratioConfigs : [];
     s.ratioConfigs = ratios.map((_, idx) => ({
       showLine: existing[idx]?.showLine !== false,
-      showLabel: existing[idx]?.showLabel !== false,
+      showLabel: Boolean(existing[idx]?.showLabel),
       labelPos: existing[idx]?.labelPos ? { ...existing[idx].labelPos } : null
     }));
   }
@@ -4038,8 +4172,9 @@ function initApp() {
     }
   }, { passive: false });
 
-  chartContainer.addEventListener('dblclick', e => {
-    if (isDrawMode) return;
+  chartContainer.addEventListener('dblclick', async e => {
+    if (isMobile() || isDrawMode) return;
+    if (e.target && e.target.closest('#main-zoom-controls, #drawings-panel')) return;
     const rect = chartContainer.getBoundingClientRect();
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
@@ -4051,7 +4186,11 @@ function initApp() {
         e.stopPropagation();
         setSelectedTarget(hit.target);
         openEditNoteModal(hit.target.index);
+        return;
       }
+      e.preventDefault();
+      e.stopPropagation();
+      await recallValueAtDesktopDoubleClick(hit.target.index, mx, my);
     }
   });
 
@@ -4182,40 +4321,66 @@ function initApp() {
     }
   }
 
-  async function restoreAllRectRatios(shapeIndex) {
+  async function restoreShapePartValue(shapeIndex, subPart = null, ratioIdx = null) {
     const s = cloudShapes[shapeIndex];
     if (!s) return;
     pushUndoSnapshot();
-    if (s.type === 'box') {
-      cloudShapes = cloudShapes.map((item, i) => {
-        if (i !== shapeIndex) return item;
-        const copy = JSON.parse(JSON.stringify(item));
-        copy.interval = currentInterval;
-        copy.showMidLine = true;
-        copy.showMidPrice = true;
-        delete copy.midPricePos;
-        return copy;
-      });
-      renderDrawings();
-      renderDrawingsList();
-      updateStatusText();
-      await persistCurrentDrawingsAndLabels();
-      return;
-    }
-    if (s.type !== 'rect') return;
+
     cloudShapes = cloudShapes.map((item, i) => {
       if (i !== shapeIndex) return item;
       const copy = JSON.parse(JSON.stringify(item));
       copy.interval = currentInterval;
-      delete copy.p1LabelHidden;
-      delete copy.p2LabelHidden;
-      ensureRectRatioConfigs(copy);
-      copy.ratioConfigs.forEach(cfg => {
-        cfg.showLine = true;
-        cfg.showLabel = true;
-      });
+
+      if (subPart === 'p1Label') {
+        copy.p1LabelHidden = false;
+        return copy;
+      }
+      if (subPart === 'p2Label') {
+        copy.p2LabelHidden = false;
+        return copy;
+      }
+      if (subPart === 'measureLabel') {
+        copy.labelHidden = false;
+        return copy;
+      }
+      if (subPart === 'midPrice') {
+        copy.showMidPrice = true;
+        return copy;
+      }
+      if (subPart === 'midLine') {
+        copy.showMidLine = true;
+        return copy;
+      }
+      if (subPart === 'ratioLabel' && ratioIdx != null) {
+        ensureRectRatioConfigs(copy);
+        if (copy.ratioConfigs[ratioIdx]) copy.ratioConfigs[ratioIdx].showLabel = true;
+        return copy;
+      }
+      if (subPart === 'ratioLine' && ratioIdx != null) {
+        ensureRectRatioConfigs(copy);
+        if (copy.ratioConfigs[ratioIdx]) copy.ratioConfigs[ratioIdx].showLine = true;
+        return copy;
+      }
+
+      if (copy.type === 'box') {
+        copy.showMidLine = true;
+        copy.showMidPrice = true;
+      } else if (copy.type === 'rect') {
+        copy.p1LabelHidden = false;
+        copy.p2LabelHidden = false;
+        ensureRectRatioConfigs(copy);
+        copy.ratioConfigs.forEach(cfg => {
+          cfg.showLine = true;
+          cfg.showLabel = true;
+        });
+      } else if (copy.type === 'trend' || copy.type === 'ray' || copy.type === 'measure') {
+        copy.p1LabelHidden = false;
+        copy.p2LabelHidden = false;
+        if (copy.type === 'measure') copy.labelHidden = false;
+      }
       return copy;
     });
+
     renderDrawings();
     renderDrawingsList();
     updateStatusText();
@@ -4301,20 +4466,14 @@ function initApp() {
     cloudShapes.forEach((item, index) => {
       items.push({ kind: 'shape', markerKey: null, index, subPart: null, ratioIdx: null, item });
       if ((item.type === 'trend' || item.type === 'ray' || item.type === 'rect' || item.type === 'measure')) {
-        if (!item.p1LabelHidden) {
-          items.push({ kind: 'shape', markerKey: null, index, subPart: 'p1Label', ratioIdx: null, item });
-        }
-        if (!item.p2LabelHidden) {
-          items.push({ kind: 'shape', markerKey: null, index, subPart: 'p2Label', ratioIdx: null, item });
-        }
+        items.push({ kind: 'shape', markerKey: null, index, subPart: 'p1Label', ratioIdx: null, item });
+        items.push({ kind: 'shape', markerKey: null, index, subPart: 'p2Label', ratioIdx: null, item });
       }
       if (item.type === 'measure' && !item.labelHidden) {
         items.push({ kind: 'shape', markerKey: null, index, subPart: 'measureLabel', ratioIdx: null, item });
       }
       if (item.type === 'box') {
-        if (hasBoxMidPrice(item)) {
-          items.push({ kind: 'shape', markerKey: null, index, subPart: 'midPrice', ratioIdx: null, item });
-        }
+        items.push({ kind: 'shape', markerKey: null, index, subPart: 'midPrice', ratioIdx: null, item });
         if (hasBoxMidLine(item)) {
           items.push({ kind: 'shape', markerKey: null, index, subPart: 'midLine', ratioIdx: null, item });
         }
@@ -4324,13 +4483,10 @@ function initApp() {
         const cfgs = Array.isArray(item.ratioConfigs) ? item.ratioConfigs : [];
         ratios.forEach((_, rIdx) => {
           const showLine = cfgs[rIdx]?.showLine !== false;
-          const showLabel = cfgs[rIdx]?.showLabel !== false;
           if (showLine) {
             items.push({ kind: 'shape', markerKey: null, index, subPart: 'ratioLine', ratioIdx: rIdx, item });
           }
-          if (showLabel) {
-            items.push({ kind: 'shape', markerKey: null, index, subPart: 'ratioLabel', ratioIdx: rIdx, item });
-          }
+          items.push({ kind: 'shape', markerKey: null, index, subPart: 'ratioLabel', ratioIdx: rIdx, item });
         });
       }
     });
@@ -4362,20 +4518,33 @@ function initApp() {
       const subAttr = subPart ? ` data-subpart="${subPart}"` : '';
       const rIdxAttr = ratioIdx != null ? ` data-ratioidx="${ratioIdx}"` : '';
 
+      let isHiddenValue = false;
+      if (subPart === 'p1Label') isHiddenValue = Boolean(item?.p1LabelHidden);
+      else if (subPart === 'p2Label') isHiddenValue = Boolean(item?.p2LabelHidden);
+      else if (subPart === 'midPrice') isHiddenValue = !hasBoxMidPrice(item);
+      else if (subPart === 'ratioLabel' && ratioIdx != null) {
+        isHiddenValue = !(item?.ratioConfigs?.[ratioIdx]?.showLabel);
+      }
+
       let hasHiddenRatioPart = false;
       if (!subPart && item?.type === 'box') {
         hasHiddenRatioPart = !hasBoxMidLine(item) || !hasBoxMidPrice(item);
       } else if (!subPart && item?.type === 'rect') {
         const ratios = Array.isArray(item.ratios) && item.ratios.length ? item.ratios : getRatios();
         const cfgs = Array.isArray(item.ratioConfigs) ? item.ratioConfigs : [];
-        hasHiddenRatioPart = ratios.some((_, rIdx) => cfgs[rIdx]?.showLine === false || cfgs[rIdx]?.showLabel === false);
+        hasHiddenRatioPart = Boolean(item.p1LabelHidden) || Boolean(item.p2LabelHidden) ||
+          ratios.some((_, rIdx) => cfgs[rIdx]?.showLine === false || !cfgs[rIdx]?.showLabel);
+      } else if (!subPart && (item?.type === 'trend' || item?.type === 'ray' || item?.type === 'measure')) {
+        hasHiddenRatioPart = Boolean(item.p1LabelHidden) || Boolean(item.p2LabelHidden);
       }
 
-      const restoreBtnHtml = hasHiddenRatioPart
-        ? `<button class="item-restore-btn" data-index="${index}" style="background:#26324d;color:#90caf9;border:1px solid #3c4f7a;border-radius:4px;padding:2px 6px;font-size:11px;cursor:pointer;margin-right:4px;">恢復線/字</button>`
-        : '';
+      const callValBtnHtml = isHiddenValue
+        ? `<button class="item-restore-btn" data-index="${index}"${subAttr}${rIdxAttr} style="background:#1b5e20;color:#c8e6c9;border:1px solid #388e3c;border-radius:4px;padding:2px 6px;font-size:11px;cursor:pointer;margin-right:4px;">呼叫數值</button>`
+        : (hasHiddenRatioPart
+          ? `<button class="item-restore-btn" data-index="${index}" style="background:#26324d;color:#90caf9;border:1px solid #3c4f7a;border-radius:4px;padding:2px 6px;font-size:11px;cursor:pointer;margin-right:4px;">呼叫數值</button>`
+          : '');
 
-      const desc = describeItem(kind, item, subPart, ratioIdx, markerKey);
+      const desc = describeItem(kind, item, subPart, ratioIdx, markerKey) + (isHiddenValue ? ' [已隱藏]' : '');
 
       return `
         <div class="draw-item ${isSel ? 'selected' : ''}" data-kind="${kind}" data-index="${index}"${mAttr}${subAttr}${rIdxAttr}>
@@ -4385,7 +4554,7 @@ function initApp() {
             <span title="${desc}">${desc}</span>
           </div>
           <div style="display:flex;align-items:center;">
-            ${restoreBtnHtml}
+            ${callValBtnHtml}
             <button class="item-del-btn" data-kind="${kind}" data-index="${index}"${mAttr}${subAttr}${rIdxAttr}>刪除</button>
           </div>
         </div>
@@ -4393,7 +4562,7 @@ function initApp() {
     }).join('');
 
     drawingsListEl.querySelectorAll('.draw-item').forEach(row => {
-      row.onclick = e => {
+      row.onclick = async e => {
         if (
           e.target.classList.contains('batch-chk') ||
           e.target.classList.contains('item-del-btn') ||
@@ -4405,6 +4574,16 @@ function initApp() {
         if (row.dataset.ratioidx !== undefined) t.ratioIdx = Number(row.dataset.ratioidx);
         if (isMobile()) mobileArmedTarget = { ...t };
         setSelectedTarget(t);
+
+        if (t.kind === 'shape') {
+          const s = cloudShapes[t.index];
+          if (t.subPart === 'p1Label' && s?.p1LabelHidden) await restoreShapePartValue(t.index, 'p1Label');
+          else if (t.subPart === 'p2Label' && s?.p2LabelHidden) await restoreShapePartValue(t.index, 'p2Label');
+          else if (t.subPart === 'midPrice' && !hasBoxMidPrice(s)) await restoreShapePartValue(t.index, 'midPrice');
+          else if (t.subPart === 'ratioLabel' && t.ratioIdx != null && !(s?.ratioConfigs?.[t.ratioIdx]?.showLabel)) {
+            await restoreShapePartValue(t.index, 'ratioLabel', t.ratioIdx);
+          }
+        }
       };
       row.ondblclick = e => {
         if (
@@ -4425,7 +4604,10 @@ function initApp() {
     drawingsListEl.querySelectorAll('.item-restore-btn').forEach(btn => {
       btn.onclick = async e => {
         e.stopPropagation();
-        await restoreAllRectRatios(Number(btn.dataset.index));
+        const idx = Number(btn.dataset.index);
+        const sp = btn.dataset.subpart || null;
+        const rIdx = btn.dataset.ratioidx !== undefined ? Number(btn.dataset.ratioidx) : null;
+        await restoreShapePartValue(idx, sp, rIdx);
       };
     });
 
@@ -5050,12 +5232,27 @@ function initApp() {
     };
     if (newType === 'box') {
       nextShape.showMidLine = true;
-      nextShape.showMidPrice = true;
+      nextShape.showMidPrice = false;
     }
-    if (newType === 'rect' && !Array.isArray(nextShape.ratios)) {
-      const ratios = getRatios();
+    if (newType === 'rect') {
+      const ratios = Array.isArray(nextShape.ratios) && nextShape.ratios.length ? nextShape.ratios : getRatios();
       nextShape.ratios = ratios;
-      nextShape.ratioConfigs = ratios.map(() => ({ showLine: true, showLabel: true, labelPos: null }));
+      nextShape.p1LabelHidden = true;
+      nextShape.p2LabelHidden = true;
+      nextShape.ratioConfigs = ratios.map((_, idx) => ({
+        showLine: nextShape.ratioConfigs?.[idx]?.showLine !== false,
+        showLabel: false,
+        labelPos: nextShape.ratioConfigs?.[idx]?.labelPos ? { ...nextShape.ratioConfigs[idx].labelPos } : null
+      }));
+    }
+    if (newType === 'trend' || newType === 'ray') {
+      nextShape.p1LabelHidden = true;
+      nextShape.p2LabelHidden = true;
+    }
+    if (newType === 'measure') {
+      nextShape.p1LabelHidden = true;
+      nextShape.p2LabelHidden = true;
+      nextShape.labelHidden = false;
     }
     if (newType === 'textBox' && !nextShape.text) {
       nextShape.text = '註記';
@@ -5089,7 +5286,7 @@ function initApp() {
       const src = matchIdx !== -1 ? oldConfigs[matchIdx] : oldConfigs[idx];
       return {
         showLine: src?.showLine !== false,
-        showLabel: src?.showLabel !== false,
+        showLabel: Boolean(src?.showLabel),
         labelPos: src?.labelPos ? { ...src.labelPos } : null
       };
     });
@@ -5318,20 +5515,29 @@ function initApp() {
         color,
         lineWidth
       };
+      if (tool === 'trend' || tool === 'ray') {
+        shape.p1LabelHidden = true;
+        shape.p2LabelHidden = true;
+      }
       if (tool === 'box') {
         shape.showMidLine = true;
-        shape.showMidPrice = true;
+        shape.showMidPrice = false;
       }
       if (tool === 'rect') {
         const ratios = getRatios();
         shape.ratios = ratios;
+        shape.p1LabelHidden = true;
+        shape.p2LabelHidden = true;
         shape.ratioConfigs = ratios.map(() => ({
           showLine: true,
-          showLabel: true,
+          showLabel: false,
           labelPos: null
         }));
       }
       if (tool === 'measure') {
+        shape.p1LabelHidden = true;
+        shape.p2LabelHidden = true;
+        shape.labelHidden = false;
         const midLogical = (p1.logical + p2.logical) / 2;
         const midPrice = (p1.price + p2.price) / 2;
         shape.labelPos = {
@@ -5347,80 +5553,105 @@ function initApp() {
     }
   });
 
-  chartContainer.addEventListener('wheel', () => requestAnimationFrame(renderDrawings), { passive: true });
-  chartContainer.addEventListener('pointermove', () => { if (cloudShapes.length || pendingPoint || lastCandles.length) requestAnimationFrame(renderDrawings); });
-
-  [toggleMa, toggleBb, toggleDeduct].forEach(el => {
-    el.onchange = () => {
-      applyVisibility();
-      if (lastCandles.length) updateLegends(lastCandles.at(-1));
-    };
-  });
-
-  favBtn.onclick = async () => {
-    const existing = findWatchlistItem(currentSymbol);
-    if (existing) {
-      existing.group.items.splice(existing.iIdx, 1);
-      statusBadge.textContent = `已移除自選 ${currentName}`;
-      await saveWatchlistGroups();
-    } else {
-      if (watchlistGroups.length === 0) {
-        watchlistGroups.push({ id: 'grp_default', name: '預設自選', items: [] });
-      }
-      const customLabel = prompt(`加入「${currentSymbol}」到「${watchlistGroups[0].name}」，請確認顯示名稱：`, currentName);
-      if (customLabel === null) return;
-      const finalLabel = customLabel.trim() || currentName;
-      watchlistGroups[0].items.push({ symbol: currentSymbol, label: finalLabel });
-      currentName = finalLabel;
-      if (lastCandles.length) updateLegends(lastCandles.at(-1));
-      statusBadge.textContent = `⭐ 已收藏 ${finalLabel} (${currentSymbol})`;
-      await saveWatchlistGroups();
+  symbolSelect.onchange = () => {
+    const matchedCustom = findWatchlistItem(symbolSelect.value);
+    const matchedBuiltin = findBuiltinWatchlistItem(symbolSelect.value);
+    if (matchedCustom) {
+      activeGroupId = matchedCustom.group.id;
+      renderGroupSwitcherBar();
+    } else if (matchedBuiltin) {
+      activeGroupId = matchedBuiltin.group.id;
+      renderGroupSwitcherBar();
     }
+    switchSymbol(symbolSelect.value);
   };
+  intervalSelect.onchange = () => {
+    currentInterval = intervalSelect.value;
+    switchSymbol(currentSymbol, { preserveTimeRange: false });
+  };
+  searchBtn.onclick = () => switchSymbol(customInput.value);
+  customInput.onkeydown = e => { if (e.key === 'Enter') switchSymbol(customInput.value); };
+  toggleMa.onchange = applyVisibility;
+  toggleBb.onchange = applyVisibility;
+  toggleDeduct.onchange = updateDeductionMarkers;
+
+  if (favBtn) {
+    favBtn.onclick = async () => {
+      const sym = normalizeSymbolCode(currentSymbol);
+      if (!sym) return;
+      const existing = findWatchlistItem(sym);
+      if (existing) {
+        if (!confirm(`確定要將 ${existing.item.label || sym} (${sym}) 從「${existing.group.name}」移除嗎？`)) return;
+        existing.group.items.splice(existing.iIdx, 1);
+        await saveWatchlistGroups();
+        statusBadge.style.color = '#90caf9';
+        statusBadge.textContent = `☆ 已從「${existing.group.name}」移除 ${sym}`;
+        return;
+      }
+
+      const activeGrp = watchlistGroups.find(g => g.id === activeGroupId) || watchlistGroups[0];
+      if (!activeGrp) return;
+      const resolvedName = currentName && currentName !== sym
+        ? currentName
+        : (await window.MarketAPI.lookupSymbolName(sym, symbolSelect, favMap)) || sym;
+
+      activeGrp.items.push({ symbol: sym, label: resolvedName });
+      await saveWatchlistGroups();
+      statusBadge.style.color = '#ffeb3b';
+      statusBadge.textContent = `★ 已加入「${activeGrp.name}」：${resolvedName} (${sym})`;
+    };
+  }
 
   if (manageFavBtn && watchlistBackdrop) {
     manageFavBtn.onclick = () => {
+      syncInsertControls();
       renderWatchlistManagerModal();
       watchlistBackdrop.classList.add('open');
-      if (watchlistModal) watchlistModal.scrollTop = 0;
     };
   }
   if (closeWlBtn && watchlistBackdrop) {
-    closeWlBtn.onclick = () => watchlistBackdrop.classList.remove('open');
+    closeWlBtn.onclick = () => {
+      pendingInsertAfterIndex = null;
+      watchlistBackdrop.classList.remove('open');
+    };
   }
   if (watchlistBackdrop) {
-    watchlistBackdrop.addEventListener('click', e => {
-      if (e.target === watchlistBackdrop) watchlistBackdrop.classList.remove('open');
-    });
-    watchlistBackdrop.addEventListener('wheel', e => {
-      if (!watchlistModal) return;
-      const delta = e.deltaY;
-      watchlistModal.scrollTop += delta;
-      e.stopPropagation();
-    }, { passive: true });
+    watchlistBackdrop.onclick = e => {
+      if (e.target === watchlistBackdrop) {
+        pendingInsertAfterIndex = null;
+        watchlistBackdrop.classList.remove('open');
+      }
+    };
   }
-  if (wlAddSymInput) {
-    let symInputTimer = null;
-    wlAddSymInput.addEventListener('input', () => {
-      clearTimeout(symInputTimer);
-      symInputTimer = setTimeout(() => autoPreviewSymbolName(false), 350);
-    });
-    wlAddSymInput.addEventListener('change', () => {
-      clearTimeout(symInputTimer);
-      autoPreviewSymbolName(false);
-    });
-    wlAddSymInput.addEventListener('keydown', async e => {
+
+  if (wlAddGroupBtn && wlNewGroupInput) {
+    const handleAddGroup = async () => {
+      const name = wlNewGroupInput.value.trim();
+      if (!name) return;
+      const newGrp = { id: 'grp_' + Date.now(), name, items: [] };
+      watchlistGroups.push(newGrp);
+      unifiedGroupOrder.push(newGrp.id);
+      saveLocalUnifiedOrder();
+      wlNewGroupInput.value = '';
+      if (wlTargetGroupSelect) {
+        await saveWatchlistGroups();
+        wlTargetGroupSelect.value = newGrp.id;
+        pendingInsertAfterIndex = null;
+        syncInsertControls();
+        renderWatchlistManagerModal();
+      } else {
+        await saveWatchlistGroups();
+      }
+    };
+    wlAddGroupBtn.onclick = handleAddGroup;
+    wlNewGroupInput.onkeydown = e => {
       if (e.key === 'Enter') {
         e.preventDefault();
-        clearTimeout(symInputTimer);
-        await autoPreviewSymbolName(false);
-        wlAddNameInput?.focus();
+        handleAddGroup();
       }
-    });
+    };
   }
-  if (wlLookupNameBtn) {
-    wlLookupNameBtn.onclick = () => autoPreviewSymbolName(true);
-  }
+
   if (wlTargetGroupSelect) {
     wlTargetGroupSelect.onchange = () => {
       pendingInsertAfterIndex = null;
@@ -5428,87 +5659,124 @@ function initApp() {
       renderWatchlistManagerModal();
     };
   }
+
   if (wlInsertAfterSelect) {
     wlInsertAfterSelect.onchange = () => {
       const val = wlInsertAfterSelect.value;
       pendingInsertAfterIndex = val === '' ? null : Number(val);
-      syncInsertControls();
+      if (wlAddItemBtn) {
+        const grp = watchlistGroups.find(g => g.id === wlTargetGroupSelect?.value) || watchlistGroups[0];
+        const items = grp?.items || [];
+        if (pendingInsertAfterIndex !== null && items[pendingInsertAfterIndex]) {
+          const anchor = items[pendingInsertAfterIndex];
+          wlAddItemBtn.textContent = `📥 確認插入「${anchor.label || anchor.symbol}」下方`;
+        } else {
+          wlAddItemBtn.textContent = '加入自選';
+        }
+      }
       renderWatchlistManagerModal();
     };
   }
+
   if (wlCancelInsertBtn) {
     wlCancelInsertBtn.onclick = () => {
       pendingInsertAfterIndex = null;
+      if (wlLookupHint) wlLookupHint.textContent = '';
       syncInsertControls();
       renderWatchlistManagerModal();
-      if (wlLookupHint) wlLookupHint.textContent = '已取消插入模式，將加在目標族群尾端';
     };
   }
-  if (wlAddGroupBtn && wlNewGroupInput) {
-    wlAddGroupBtn.onclick = async () => {
-      const name = wlNewGroupInput.value.trim();
-      if (!name) return;
-      const newGrp = { id: 'grp_' + Date.now(), name, items: [] };
-      watchlistGroups.push(newGrp);
-      unifiedGroupOrder.push(newGrp.id);
-      wlNewGroupInput.value = '';
-      await saveWatchlistGroups();
-    };
-  }
-  if (wlAddItemBtn && wlAddSymInput && wlTargetGroupSelect) {
-    wlAddItemBtn.onclick = async () => {
-      const sym = normalizeSymbolCode(wlAddSymInput.value);
-      if (!sym) return;
-      let label = wlAddNameInput ? wlAddNameInput.value.trim() : '';
-      if (!label) {
-        label = await window.MarketAPI.lookupSymbolName(wlAddSymInput.value, symbolSelect, favMap) || sym;
-      }
-      const targetGrp = watchlistGroups.find(g => g.id === wlTargetGroupSelect.value) || watchlistGroups[0];
-      if (!targetGrp) return;
 
-      const dupInSameGroup = findWatchlistItem(sym, targetGrp.id);
-      if (dupInSameGroup) {
-        alert(`${sym} 已存在於「${targetGrp.name}」中。`);
+  if (wlLookupNameBtn) {
+    wlLookupNameBtn.onclick = () => autoPreviewSymbolName(true);
+  }
+
+  let autoLookupTimer = null;
+  if (wlAddSymInput) {
+    wlAddSymInput.addEventListener('input', () => {
+      clearTimeout(autoLookupTimer);
+      const raw = wlAddSymInput.value.trim();
+      if (!raw) {
+        if (wlLookupHint) wlLookupHint.textContent = '';
         return;
       }
+      autoLookupTimer = setTimeout(() => autoPreviewSymbolName(false), 350);
+    });
+    wlAddSymInput.addEventListener('change', () => {
+      clearTimeout(autoLookupTimer);
+      autoPreviewSymbolName(false);
+    });
+  }
 
-      if (!Array.isArray(targetGrp.items)) targetGrp.items = [];
-      const newEntry = { symbol: sym, label };
+  if (wlAddItemBtn && wlAddSymInput) {
+    const handleAddItem = async () => {
+      const rawSym = wlAddSymInput.value.trim();
+      if (!rawSym) return;
+      const sym = normalizeSymbolCode(rawSym);
+      const grpId = wlTargetGroupSelect?.value || watchlistGroups[0]?.id;
+      const grp = watchlistGroups.find(g => g.id === grpId) || watchlistGroups[0];
+      if (!grp) return;
 
-      let posDesc = '尾端';
-      if (pendingInsertAfterIndex !== null && pendingInsertAfterIndex >= 0 && pendingInsertAfterIndex < targetGrp.items.length) {
-        const insertPos = pendingInsertAfterIndex + 1;
-        targetGrp.items.splice(insertPos, 0, newEntry);
-        posDesc = `第 ${insertPos} 檔下方`;
+      let customLabel = wlAddNameInput ? wlAddNameInput.value.trim() : '';
+      if (!customLabel) {
+        customLabel = (await window.MarketAPI.lookupSymbolName(sym, symbolSelect, favMap)) || sym;
+      }
+
+      if (!Array.isArray(grp.items)) grp.items = [];
+      const insertAfterIdx = pendingInsertAfterIndex;
+      const anchorItem = (insertAfterIdx !== null && grp.items[insertAfterIdx]) ? grp.items[insertAfterIdx] : null;
+      const existingIdx = grp.items.findIndex(it => normalizeSymbolCode(it.symbol) === sym);
+
+      if (existingIdx !== -1) {
+        grp.items[existingIdx].label = customLabel;
+        if (anchorItem && anchorItem.symbol !== sym) {
+          const [moved] = grp.items.splice(existingIdx, 1);
+          const newAnchorIdx = grp.items.findIndex(it => it.symbol === anchorItem.symbol);
+          grp.items.splice(newAnchorIdx + 1, 0, moved);
+        }
       } else {
-        targetGrp.items.push(newEntry);
+        const newEntry = { symbol: sym, label: customLabel };
+        if (anchorItem) {
+          const anchorIdx = grp.items.findIndex(it => it.symbol === anchorItem.symbol);
+          grp.items.splice(anchorIdx + 1, 0, newEntry);
+        } else {
+          grp.items.push(newEntry);
+        }
+      }
+
+      if (normalizeSymbolCode(currentSymbol) === sym) {
+        currentName = customLabel;
+        if (lastCandles.length) updateLegends(lastCandles.at(-1));
+        updateStatusText();
       }
 
       pendingInsertAfterIndex = null;
       wlAddSymInput.value = '';
       if (wlAddNameInput) wlAddNameInput.value = '';
-      if (wlLookupHint) wlLookupHint.textContent = `✅ 已將「${label} (${sym})」插入「${targetGrp.name}」${posDesc}`;
       await saveWatchlistGroups();
+      if (wlLookupHint) {
+        wlLookupHint.textContent = anchorItem
+          ? `✅ 已將 ${customLabel} (${sym}) 插入「${anchorItem.label || anchorItem.symbol}」下方（${grp.name}）`
+          : `✅ 已儲存 ${customLabel} (${sym}) 至「${grp.name}」`;
+      }
     };
+
+    wlAddItemBtn.onclick = handleAddItem;
+    wlAddSymInput.onkeydown = e => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        handleAddItem();
+      }
+    };
+    if (wlAddNameInput) {
+      wlAddNameInput.onkeydown = e => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          handleAddItem();
+        }
+      };
+    }
   }
 
-  symbolSelect.onchange = e => {
-    const val = normalizeSymbolCode(e.target.value);
-    const inActive = (getAllGroupsIncludingBuiltin().find(g => g.id === activeGroupId)?.items || [])
-      .some(it => normalizeSymbolCode(it.symbol) === val);
-    if (!inActive) {
-      const wlMatch = findWatchlistItem(val);
-      const biMatch = findBuiltinWatchlistItem(val);
-      activeGroupId = wlMatch ? wlMatch.group.id : (biMatch ? biMatch.group.id : getFallbackBuiltinGroupId());
-      renderGroupSwitcherBar();
-    }
-    switchSymbol(e.target.value);
-  };
-  intervalSelect.onchange = e => {
-    currentInterval = e.target.value;
-    switchSymbol(currentSymbol, { preserveTimeRange: false });
-  };
-  searchBtn.onclick = () => switchSymbol(customInput.value);
-  customInput.onkeydown = e => { if (e.key === 'Enter') switchSymbol(customInput.value); };
-  switchSymbol(currentSymbol, { preserveTimeRange: false });
+  switchSymbol(currentSymbol);
 }
