@@ -46,28 +46,6 @@ function initApp() {
   const resizerVolSub = document.getElementById('resizer-vol-sub');
   const drawCanvas = document.getElementById('draw-canvas');
   const drawCtx = drawCanvas.getContext('2d');
-
-  // ===== 動態建立跨全圖層畫布（供垂直切線延伸至兩個附圖並於最下方附圖顯示 mm/dd） =====
-  if (chartsWrapper && getComputedStyle(chartsWrapper).position === 'static') {
-    chartsWrapper.style.position = 'relative';
-  }
-  let fullVlineCanvas = document.getElementById('full-vline-canvas');
-  if (!fullVlineCanvas && chartsWrapper) {
-    fullVlineCanvas = document.createElement('canvas');
-    fullVlineCanvas.id = 'full-vline-canvas';
-    Object.assign(fullVlineCanvas.style, {
-      position: 'absolute',
-      top: '0',
-      left: '0',
-      width: '100%',
-      height: '100%',
-      zIndex: '7',
-      pointerEvents: 'none'
-    });
-    chartsWrapper.appendChild(fullVlineCanvas);
-  }
-  const fullVlineCtx = fullVlineCanvas ? fullVlineCanvas.getContext('2d') : null;
-
   const ohlcLegend = document.getElementById('ohlc-legend');
   const volLegend = document.getElementById('vol-legend');
   const subLegend = document.getElementById('sub-legend');
@@ -87,7 +65,7 @@ function initApp() {
   const wlLookupHint = document.getElementById('wl-lookup-hint');
   const wlGroupsContainer = document.getElementById('watchlist-groups-container');
 
-  // ===== 動態建立「群組快速切換列」 =====
+  // ===== 動態建立「群組快速切換列」（比照工具列：手機左右滑動；桌機項目多時顯示水平捲軸） =====
   let groupSwitcherStyleEl = document.getElementById('group-switcher-style');
   if (!groupSwitcherStyleEl) {
     groupSwitcherStyleEl = document.createElement('style');
@@ -249,6 +227,62 @@ function initApp() {
     document.body.appendChild(resetViewBtn);
   }
 
+  // ===== 主圖左下角視角放大縮小鍵（"+" / "-"） =====
+  let zoomControlsBar = document.getElementById('main-zoom-controls');
+  let zoomInBtn = document.getElementById('zoom-in-btn');
+  let zoomOutBtn = document.getElementById('zoom-out-btn');
+  if (!zoomControlsBar && chartContainer) {
+    zoomControlsBar = document.createElement('div');
+    zoomControlsBar.id = 'main-zoom-controls';
+    Object.assign(zoomControlsBar.style, {
+      position: 'absolute',
+      left: '10px',
+      bottom: '34px',
+      zIndex: '24',
+      display: 'flex',
+      alignItems: 'center',
+      gap: '5px',
+      pointerEvents: 'auto'
+    });
+
+    const zoomBtnStyle = {
+      width: '28px',
+      height: '28px',
+      display: 'inline-flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      background: 'rgba(26, 31, 46, 0.94)',
+      color: '#ffffff',
+      border: '1px solid #444d66',
+      borderRadius: '6px',
+      fontSize: '15px',
+      fontWeight: '700',
+      lineHeight: '1',
+      padding: '0',
+      cursor: 'pointer',
+      boxShadow: '0 2px 8px rgba(0,0,0,0.45)',
+      touchAction: 'manipulation',
+      userSelect: 'none'
+    };
+
+    zoomInBtn = document.createElement('button');
+    zoomInBtn.id = 'zoom-in-btn';
+    zoomInBtn.type = 'button';
+    zoomInBtn.textContent = '+';
+    zoomInBtn.title = '放大視角（顯示較少 K 棒）';
+    Object.assign(zoomInBtn.style, zoomBtnStyle);
+
+    zoomOutBtn = document.createElement('button');
+    zoomOutBtn.id = 'zoom-out-btn';
+    zoomOutBtn.type = 'button';
+    zoomOutBtn.textContent = '-';
+    zoomOutBtn.title = '縮小視角（顯示較多 K 棒）';
+    Object.assign(zoomOutBtn.style, zoomBtnStyle);
+
+    zoomControlsBar.append(zoomInBtn, zoomOutBtn);
+    chartContainer.appendChild(zoomControlsBar);
+  }
+
   // ===== 手機上下檔快捷切換按鈕（最左且往上避開日期） =====
   let mobileCycleBar = document.getElementById('mobile-cycle-bar');
   let prevStockBtn = document.getElementById('mobile-prev-stock-btn');
@@ -317,27 +351,13 @@ function initApp() {
     return 'rgba(255, 255, 255, 0.85)';
   }
 
-  // ===== 日期格式化：yyyy/mm/dd（游標與時間軸） & mm/dd（垂直切線標籤專用） =====
+  // ===== 日期格式化：yyyy/mm/dd =====
   function formatYmd(timestampSec) {
     const d = new Date(timestampSec * 1000);
     const yyyy = d.getFullYear();
     const mm = String(d.getMonth() + 1).padStart(2, '0');
     const dd = String(d.getDate()).padStart(2, '0');
     return `${yyyy}/${mm}/${dd}`;
-  }
-
-  function formatVlineDateMmDd(pt) {
-    if (!pt) return '';
-    let ts = pt.time;
-    if (ts == null && pt.logical != null && lastCandles.length) {
-      const idx = Math.max(0, Math.min(lastCandles.length - 1, Math.round(pt.logical)));
-      ts = lastCandles[idx]?.time ?? null;
-    }
-    if (ts == null) return `idx:${Math.round(pt.logical || 0)}`;
-    const d = new Date(ts * 1000);
-    const mm = String(d.getMonth() + 1).padStart(2, '0');
-    const dd = String(d.getDate()).padStart(2, '0');
-    return `${mm}/${dd}`;
   }
 
   function formatAxisTick(time) {
@@ -483,7 +503,6 @@ function initApp() {
       delete copy.midPricePos;
       if (copy.type === 'box') {
         copy.showMidLine = true;
-        copy.showMidLabel = true;
       }
       if (copy.type === 'rect') {
         ensureRectRatioConfigs(copy);
@@ -504,7 +523,7 @@ function initApp() {
     updateStatusText();
     await persistCurrentDrawingsAndLabels();
     statusBadge.style.color = '#ffeb3b';
-    statusBadge.textContent = '🏷️ 已回復並顯示所有主圖數值與價格標籤';
+    statusBadge.textContent = '🏷️ 已回復所有主圖價格標籤位置與顯示';
   }
 
   // ===== 自訂分類族群、內建固定非自選群組、排序、插入、命名、群組切換 =====
@@ -1204,9 +1223,8 @@ function initApp() {
   let customPaneHeights = null;
   let activeSnapLabel = '';
   let mobileVerticalPanState = null;
+  let desktopVerticalPanState = null;
   let mainScaleMargins = { top: 0.14, bottom: 0.08 };
-  let preservedLogicalRange = null;
-  let hasInitialRangeApplied = false;
 
   try {
     const cached = JSON.parse(localStorage.getItem(WL_LOCAL_KEY) || 'null');
@@ -1368,7 +1386,7 @@ function initApp() {
     const result = ratios.map((r, rIdx) => {
       const cfg = configs[rIdx] || {};
       const showLine = cfg.showLine !== false;
-      const showLabel = cfg.showLabel === true;
+      const showLabel = cfg.showLabel !== false;
       const targetPrice = Number((shape.p2.price + diffFromEndToStart * r).toFixed(2));
       const py = candleSeries.priceToCoordinate(targetPrice);
       const lineClr = getRectRatioColor(baseColor, rIdx);
@@ -1421,10 +1439,6 @@ function initApp() {
     return shape?.type === 'box' && shape.showMidLine !== false;
   }
 
-  function hasBoxMidLabel(shape) {
-    return hasBoxMidLine(shape) && shape.showMidLabel === true;
-  }
-
   function getBoxMidLineColor(shape) {
     if (shape?.midLineColor) return shape.midLineColor;
     const base = String(shape?.color || '#2962ff').toLowerCase();
@@ -1474,7 +1488,7 @@ function initApp() {
       midPrice,
       displayPrice,
       labelText,
-      labelRect: (labelText && hasBoxMidLabel(shape)) ? {
+      labelRect: labelText ? {
         x: labelX - w / 2,
         y: labelY - h / 2,
         w,
@@ -1654,50 +1668,56 @@ function initApp() {
     timeScale: { borderColor: '#2a2e39', timeVisible: false, tickMarkFormatter: formatAxisTick }
   });
 
-  function applyLogicalRangeToCharts(range) {
-    if (!range) return;
-    chart.timeScale().setVisibleLogicalRange(range);
-    volChart.timeScale().setVisibleLogicalRange(range);
-    if (subIndicatorContainer.style.display !== 'none') {
-      subChart.timeScale().setVisibleLogicalRange(range);
+  function estimateBarsForDuration(candles, durationSec, fallbackBars) {
+    if (!candles || candles.length < 2) return fallbackBars;
+    const lastTime = candles[candles.length - 1].time;
+    const targetStartTime = lastTime - durationSec;
+    let foundIdx = 0;
+    for (let i = candles.length - 1; i >= 0; i--) {
+      if (candles[i].time <= targetStartTime) {
+        foundIdx = i;
+        break;
+      }
     }
+    const spanBars = candles.length - 1 - foundIdx;
+    return spanBars > 0 ? Math.max(15, spanBars) : fallbackBars;
   }
 
-  function applyDefaultVisibleRange(candles, forceDefault = false) {
+  function applyDefaultVisibleRange(candles) {
     if (!candles || !candles.length) return;
     const total = candles.length;
+    const mobileDefaultBarsMap = {
+      '1mo': 120,
+      '1wk': 130,
+      '1d': 150,
+      '60m': 160
+    };
 
-    if (!forceDefault && preservedLogicalRange && Number.isFinite(preservedLogicalRange.from) && Number.isFinite(preservedLogicalRange.to)) {
-      applyLogicalRangeToCharts({
-        from: preservedLogicalRange.from,
-        to: preservedLogicalRange.to
-      });
-      return;
-    }
+    let showBars = mobileDefaultBarsMap[currentInterval] || 140;
 
-    let showBars;
-    if (isMobile()) {
-      const mobileBarsMap = {
-        '1mo': 120,
-        '1wk': 130,
-        '1d': 150,
-        '60m': 160
-      };
-      showBars = mobileBarsMap[currentInterval] || 140;
-    } else {
-      // 電腦瀏覽時預設 11 個月
-      const desktop11MonthsBarsMap = {
-        '1mo': 11,
-        '1wk': 48,
-        '1d': 235,
-        '60m': 1175
-      };
-      showBars = desktop11MonthsBarsMap[currentInterval] || 235;
+    if (!isMobile()) {
+      if (currentInterval === '60m') {
+        // 桌機 60 分線標準視角：6.5 個月（約 198 天）
+        const sixHalfMonthsSec = Math.round(6.5 * 30.4375 * 86400);
+        showBars = estimateBarsForDuration(candles, sixHalfMonthsSec, 320);
+      } else if (currentInterval === '1wk') {
+        // 桌機週線標準視角：2.5 年（約 130 週）
+        const twoHalfYearsSec = Math.round(2.5 * 365.25 * 86400);
+        showBars = estimateBarsForDuration(candles, twoHalfYearsSec, 130);
+      } else if (currentInterval === '1mo') {
+        showBars = 120;
+      } else if (currentInterval === '1d') {
+        showBars = 150;
+      }
     }
 
     if (total > showBars) {
       const range = { from: total - showBars, to: total + 2 };
-      applyLogicalRangeToCharts(range);
+      chart.timeScale().setVisibleLogicalRange(range);
+      volChart.timeScale().setVisibleLogicalRange(range);
+      if (subIndicatorContainer.style.display !== 'none') {
+        subChart.timeScale().setVisibleLogicalRange(range);
+      }
     } else {
       chart.timeScale().fitContent();
       volChart.timeScale().fitContent();
@@ -1705,14 +1725,49 @@ function initApp() {
         subChart.timeScale().fitContent();
       }
     }
-    hasInitialRangeApplied = true;
+  }
+
+  // ===== 視角放大縮小鍵（+ 放大看更細 / - 縮小看更廣） =====
+  function zoomVisibleRange(factor) {
+    const range = chart.timeScale().getVisibleLogicalRange();
+    if (!range) return;
+    const currentSpan = Math.max(8, range.to - range.from);
+    const minSpan = 10;
+    const maxSpan = Math.max(minSpan + 5, (lastCandles.length || 200) + 20);
+    const nextSpan = Math.max(minSpan, Math.min(maxSpan, currentSpan * factor));
+    const delta = nextSpan - currentSpan;
+    const nextRange = {
+      from: range.from - delta * 0.35,
+      to: range.to + delta * 0.65
+    };
+    chart.timeScale().setVisibleLogicalRange(nextRange);
+    volChart.timeScale().setVisibleLogicalRange(nextRange);
+    if (subIndicatorContainer.style.display !== 'none') {
+      subChart.timeScale().setVisibleLogicalRange(nextRange);
+    }
+    requestAnimationFrame(renderDrawings);
+  }
+
+  if (zoomInBtn) {
+    zoomInBtn.onclick = e => {
+      e.preventDefault();
+      e.stopPropagation();
+      zoomVisibleRange(0.75);
+    };
+  }
+  if (zoomOutBtn) {
+    zoomOutBtn.onclick = e => {
+      e.preventDefault();
+      e.stopPropagation();
+      zoomVisibleRange(1.3333);
+    };
   }
 
   // ===== 一鍵回標準位置與大小 =====
   function resetToStandardView() {
     customPaneHeights = null;
     mobileVerticalPanState = null;
-    preservedLogicalRange = null;
+    desktopVerticalPanState = null;
     mainScaleMargins = { top: 0.14, bottom: 0.08 };
     chart.priceScale('right').applyOptions({
       autoScale: true,
@@ -1724,9 +1779,7 @@ function initApp() {
     }
     syncAllChartSizes();
     if (lastCandles.length) {
-      applyDefaultVisibleRange(lastCandles, true);
-      const curRange = chart.timeScale().getVisibleLogicalRange();
-      if (curRange) preservedLogicalRange = { from: curRange.from, to: curRange.to };
+      applyDefaultVisibleRange(lastCandles);
       keyboardBarIndex = lastCandles.length - 1;
       activeSnapLabel = '';
       updateLegends(lastCandles.at(-1));
@@ -1743,6 +1796,56 @@ function initApp() {
   if (restoreLabelsBtn) {
     restoreLabelsBtn.onclick = () => restoreAllPriceLabelsAndParts();
   }
+
+  // ===== 桌機主圖上下移動支援（手機照舊） =====
+  chartContainer.addEventListener('mousedown', e => {
+    if (isMobile() || e.button !== 0 || isDrawMode || dragState || isPaneResizing) return;
+    if (e.target && e.target.closest('#main-zoom-controls, #drawings-panel')) return;
+    const rect = chartContainer.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+    const plotW = chartContainer.clientWidth - getPriceScaleWidth();
+    if (mx < 0 || mx > plotW) return;
+
+    const hit = hitTestWithDragMode(mx, my);
+    if (hit) return;
+
+    desktopVerticalPanState = {
+      startY: e.clientY,
+      baseTop: mainScaleMargins.top,
+      baseBottom: mainScaleMargins.bottom,
+      moved: false
+    };
+  }, true);
+
+  window.addEventListener('mousemove', e => {
+    if (!desktopVerticalPanState || dragState) return;
+    const dy = e.clientY - desktopVerticalPanState.startY;
+    if (Math.abs(dy) < 4 && !desktopVerticalPanState.moved) return;
+    desktopVerticalPanState.moved = true;
+
+    const h = Math.max(120, chartContainer.clientHeight);
+    const deltaRatio = (dy / h) * 0.9;
+    const nextTop = Math.max(-0.65, Math.min(0.8, Number((desktopVerticalPanState.baseTop + deltaRatio).toFixed(4))));
+    const nextBottom = Math.max(-0.65, Math.min(0.8, Number((desktopVerticalPanState.baseBottom - deltaRatio).toFixed(4))));
+    mainScaleMargins = { top: nextTop, bottom: nextBottom };
+
+    chart.priceScale('right').applyOptions({
+      autoScale: false,
+      scaleMargins: { ...mainScaleMargins }
+    });
+    renderDrawings();
+  });
+
+  window.addEventListener('mouseup', () => {
+    if (!desktopVerticalPanState) return;
+    const didMove = desktopVerticalPanState.moved;
+    desktopVerticalPanState = null;
+    if (didMove) {
+      suppressNextClick = true;
+      setTimeout(() => { suppressNextClick = false; }, 60);
+    }
+  });
 
   // ===== 手機主圖上下平移支援 =====
   chartContainer.addEventListener('touchstart', e => {
@@ -2393,18 +2496,6 @@ function initApp() {
       drawCanvas.height = h * dpr;
     }
     drawCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-    if (fullVlineCanvas && fullVlineCtx && chartsWrapper) {
-      const wrapRect = chartsWrapper.getBoundingClientRect();
-      const fw = Math.max(1, Math.floor(wrapRect.width));
-      const fh = Math.max(1, Math.floor(wrapRect.height));
-      if (fullVlineCanvas.width !== fw * dpr || fullVlineCanvas.height !== fh * dpr) {
-        fullVlineCanvas.width = fw * dpr;
-        fullVlineCanvas.height = fh * dpr;
-      }
-      fullVlineCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    }
-
     renderDrawings();
   }
   new ResizeObserver(() => {
@@ -2477,7 +2568,7 @@ function initApp() {
           }
         }
       }
-      if (s.type === 'box' && hasBoxMidLabel(s)) {
+      if (s.type === 'box' && hasBoxMidLine(s)) {
         const geo = getBoxMidGeometry(s);
         const lr = geo?.labelRect;
         if (lr && mx >= lr.x - 4 && mx <= lr.x + lr.w + 4 && my >= lr.y - 4 && my <= lr.y + lr.h + 4) {
@@ -2635,22 +2726,22 @@ function initApp() {
     return a && b && a.kind === b.kind && a.kind !== 'marker' && a.index === b.index;
   }
 
-  function drawTagOnCtx(ctx, text, x, y, color, align = 'left', isMovableBadge = false, isHighlighted = false) {
-    ctx.save();
-    ctx.font = isMobile() ? 'bold 10px sans-serif' : 'bold 11px sans-serif';
+  function drawTag(text, x, y, color, align = 'left', isMovableBadge = false, isHighlighted = false) {
+    drawCtx.save();
+    drawCtx.font = isMobile() ? 'bold 10px sans-serif' : 'bold 11px sans-serif';
     const padX = isMovableBadge ? 6 : 5;
     const h = isMovableBadge ? 17 : 15;
-    const w = ctx.measureText(text).width + padX * 2;
+    const w = drawCtx.measureText(text).width + padX * 2;
     const drawX = align === 'right' ? x - w : (align === 'center' ? x - w / 2 : x);
-    ctx.fillStyle = isMovableBadge ? 'rgba(24, 30, 46, 0.96)' : 'rgba(19, 23, 34, 0.92)';
-    ctx.fillRect(drawX, y - h / 2, w, h);
-    ctx.strokeStyle = color;
-    ctx.lineWidth = isHighlighted ? 1.8 : 1;
-    ctx.strokeRect(drawX, y - h / 2, w, h);
-    ctx.fillStyle = isMovableBadge ? '#ffffff' : color;
-    ctx.textBaseline = 'middle';
-    ctx.fillText(text, drawX + padX, y);
-    ctx.restore();
+    drawCtx.fillStyle = isMovableBadge ? 'rgba(24, 30, 46, 0.96)' : 'rgba(19, 23, 34, 0.9)';
+    drawCtx.fillRect(drawX, y - h / 2, w, h);
+    drawCtx.strokeStyle = color;
+    drawCtx.lineWidth = isHighlighted ? 1.8 : 1;
+    drawCtx.strokeRect(drawX, y - h / 2, w, h);
+    drawCtx.fillStyle = isMovableBadge ? '#ffffff' : color;
+    drawCtx.textBaseline = 'middle';
+    drawCtx.fillText(text, drawX + padX, y);
+    drawCtx.restore();
     return {
       x: drawX,
       y: y - h / 2,
@@ -2659,10 +2750,6 @@ function initApp() {
       centerX: drawX + w / 2,
       centerY: y
     };
-  }
-
-  function drawTag(text, x, y, color, align = 'left', isMovableBadge = false, isHighlighted = false) {
-    return drawTagOnCtx(drawCtx, text, x, y, color, align, isMovableBadge, isHighlighted);
   }
 
   function drawHandle(pt, color) {
@@ -2678,82 +2765,7 @@ function initApp() {
     drawCtx.restore();
   }
 
-  // ===== 繪製貫穿主圖與兩個附圖的垂直切線，並於最下方附圖顯示 mm/dd =====
-  function renderVerticalLinesAcrossAllPanes() {
-    if (!fullVlineCanvas || !fullVlineCtx || !chartsWrapper) return;
-    const fw = chartsWrapper.clientWidth;
-    const fh = chartsWrapper.clientHeight;
-    fullVlineCtx.clearRect(0, 0, fw, fh);
-
-    const vlines = [];
-    cloudShapes.forEach((s, idx) => {
-      if (s.type !== 'vline') return;
-      const selMatch = selectedTarget && selectedTarget.kind === 'shape' && selectedTarget.index === idx;
-      const hovMatch = hoveredTarget && hoveredTarget.kind === 'shape' && hoveredTarget.index === idx;
-      vlines.push({ shape: s, isHighlighted: Boolean(selMatch || hovMatch) });
-    });
-    if (!vlines.length) return;
-
-    const plotW = Math.max(0, fw - getPriceScaleWidth());
-    const hasSub = subIndicatorContainer && subIndicatorContainer.style.display !== 'none';
-    const bottomPaneEl = hasSub ? subIndicatorContainer : volumeContainer;
-    const wrapRect = chartsWrapper.getBoundingClientRect();
-    const bottomRect = bottomPaneEl ? bottomPaneEl.getBoundingClientRect() : wrapRect;
-    const bottomPaneTop = Math.max(0, bottomRect.top - wrapRect.top);
-    const bottomPaneBottom = Math.max(bottomPaneTop + 20, Math.min(fh, bottomRect.bottom - wrapRect.top));
-    const dateTagY = Math.max(bottomPaneTop + 12, bottomPaneBottom - 34);
-
-    fullVlineCtx.save();
-    fullVlineCtx.beginPath();
-    fullVlineCtx.rect(0, 0, plotW, fh);
-    fullVlineCtx.clip();
-
-    vlines.forEach(({ shape, isHighlighted }) => {
-      const p1 = pointToPixel(shape.p1);
-      if (!p1) return;
-      const color = shape.color || '#2962ff';
-      const baseWidth = Number(shape.lineWidth) || 2;
-
-      fullVlineCtx.save();
-      fullVlineCtx.strokeStyle = color;
-      fullVlineCtx.lineWidth = isHighlighted ? baseWidth + 1.5 : baseWidth;
-      if (isHighlighted) {
-        fullVlineCtx.shadowColor = color;
-        fullVlineCtx.shadowBlur = 8;
-      }
-      fullVlineCtx.beginPath();
-      fullVlineCtx.moveTo(p1.x, 0);
-      fullVlineCtx.lineTo(p1.x, bottomPaneBottom - 24);
-      fullVlineCtx.stroke();
-      fullVlineCtx.restore();
-
-      const label = formatVlineDateMmDd(shape.p1);
-      const nearRightEdge = p1.x > plotW - 52;
-      drawTagOnCtx(
-        fullVlineCtx,
-        label,
-        nearRightEdge ? p1.x - 4 : p1.x + 4,
-        dateTagY,
-        color,
-        nearRightEdge ? 'right' : 'left',
-        false,
-        isHighlighted
-      );
-    });
-
-    fullVlineCtx.restore();
-  }
-
   function drawSingleShape(shape, isPreview = false, highlightState = {}) {
-    if (shape.type === 'vline') {
-      if (highlightState.shape) {
-        const p1 = pointToPixel(shape.p1);
-        const h = chartContainer.clientHeight;
-        if (p1) drawHandle({ x: p1.x, y: h / 2 }, shape.color || '#2962ff');
-      }
-      return;
-    }
-
     const isShapeHighlighted = Boolean(highlightState.shape);
     const isMidPriceHighlighted = Boolean(highlightState.midPrice);
     const hlSubParts = highlightState.subParts || new Set();
@@ -2776,7 +2788,20 @@ function initApp() {
     }
     drawCtx.setLineDash(isPreview ? [5, 4] : []);
 
-    if (shape.type === 'trend' || shape.type === 'ray') {
+    if (shape.type === 'vline') {
+      const p1 = pointToPixel(shape.p1);
+      if (p1) {
+        drawCtx.beginPath();
+        drawCtx.moveTo(p1.x, 0);
+        drawCtx.lineTo(p1.x, h);
+        drawCtx.stroke();
+        drawCtx.setLineDash([]);
+        drawCtx.shadowBlur = 0;
+        const label = shape.p1.time ? fmtTime(shape.p1.time) : `idx:${Math.round(shape.p1.logical)}`;
+        drawTag(label, p1.x + 4, h - 18, color, 'left', false, isShapeHighlighted);
+        if (isShapeHighlighted) drawHandle({ x: p1.x, y: h / 2 }, color);
+      }
+    } else if (shape.type === 'trend' || shape.type === 'ray') {
       const p1 = pointToPixel(shape.p1);
       const p2 = pointToPixel(shape.p2);
       if (p1 && p2) {
@@ -2813,12 +2838,10 @@ function initApp() {
             drawCtx.stroke();
           }
         });
-        if (!isPreview) {
-          const boxes = getShapePriceLabelBoxes(shape);
-          boxes.forEach(b => {
-            drawTag(b.text, b.rect.centerX, b.rect.centerY, color, 'center', true, isShapeHighlighted || hlSubParts.has(b.subPart));
-          });
-        }
+        const boxes = getShapePriceLabelBoxes(shape);
+        boxes.forEach(b => {
+          drawTag(b.text, b.rect.centerX, b.rect.centerY, color, 'center', true, isShapeHighlighted || hlSubParts.has(b.subPart));
+        });
       }
     } else if (shape.type === 'measure') {
       const p1 = pointToPixel(shape.p1);
@@ -2846,18 +2869,16 @@ function initApp() {
           }
         });
 
-        if (!isPreview) {
-          const stats = calcStartToTargetStats(shape.p1, shape.p2);
-          const summaryLabel = `${stats.pctDisplay} | 差 ${stats.diffStr}`;
-          const labelPt = pointToPixel(getMeasureLabelPoint(shape));
-          if (labelPt && !shape.labelHidden) {
-            drawTag(summaryLabel, labelPt.x, labelPt.y, color, 'center', true, isShapeHighlighted || hlSubParts.has('measureLabel'));
-          }
-          const boxes = getShapePriceLabelBoxes(shape);
-          boxes.forEach(b => {
-            drawTag(b.text, b.rect.centerX, b.rect.centerY, color, 'center', true, isShapeHighlighted || hlSubParts.has(b.subPart));
-          });
+        const stats = calcStartToTargetStats(shape.p1, shape.p2);
+        const summaryLabel = `${stats.pctDisplay} | 差 ${stats.diffStr}`;
+        const labelPt = pointToPixel(getMeasureLabelPoint(shape));
+        if (labelPt && !shape.labelHidden) {
+          drawTag(summaryLabel, labelPt.x, labelPt.y, color, 'center', true, isShapeHighlighted || hlSubParts.has('measureLabel'));
         }
+        const boxes = getShapePriceLabelBoxes(shape);
+        boxes.forEach(b => {
+          drawTag(b.text, b.rect.centerX, b.rect.centerY, color, 'center', true, isShapeHighlighted || hlSubParts.has(b.subPart));
+        });
 
         if (isShapeHighlighted) {
           drawHandle(p1, color);
@@ -2925,19 +2946,17 @@ function initApp() {
           drawCtx.stroke();
           drawCtx.restore();
 
-          if (!isPreview && hasBoxMidLabel(shape)) {
-            const geo = getBoxMidGeometry(shape);
-            if (geo?.labelRect && geo.labelText) {
-              drawTag(
-                geo.labelText,
-                geo.labelRect.centerX,
-                geo.labelRect.centerY,
-                midColor,
-                'center',
-                true,
-                isMidPriceHighlighted || isShapeHighlighted
-              );
-            }
+          const geo = getBoxMidGeometry(shape);
+          if (geo?.labelRect && geo.labelText) {
+            drawTag(
+              geo.labelText,
+              geo.labelRect.centerX,
+              geo.labelRect.centerY,
+              midColor,
+              'center',
+              true,
+              isMidPriceHighlighted || isShapeHighlighted
+            );
           }
         }
       }
@@ -2956,13 +2975,10 @@ function initApp() {
 
         drawCtx.setLineDash([]);
         drawCtx.shadowBlur = 0;
-
-        if (!isPreview) {
-          const boxes = getShapePriceLabelBoxes(shape);
-          boxes.forEach(b => {
-            drawTag(b.text, b.rect.centerX, b.rect.centerY, color, 'center', true, isShapeHighlighted || hlSubParts.has(b.subPart));
-          });
-        }
+        const boxes = getShapePriceLabelBoxes(shape);
+        boxes.forEach(b => {
+          drawTag(b.text, b.rect.centerX, b.rect.centerY, color, 'center', true, isShapeHighlighted || hlSubParts.has(b.subPart));
+        });
 
         const ratioItems = getRectRatioItems(shape);
         ratioItems.forEach(it => {
@@ -2985,7 +3001,7 @@ function initApp() {
             drawCtx.restore();
           }
 
-          if (!isPreview && it.showLabel && it.labelRect) {
+          if (it.showLabel && it.labelRect) {
             drawTag(
               it.labelText,
               it.labelRect.centerX,
@@ -3215,18 +3231,10 @@ function initApp() {
           p2: hoverPoint,
           color: getActiveColor(),
           lineWidth: getActiveLineWidth(),
-          ratios: getRatios(),
-          showMidLine: true,
-          showMidLabel: false,
-          p1LabelHidden: true,
-          p2LabelHidden: true,
-          labelHidden: true,
-          ratioConfigs: getRatios().map(() => ({ showLine: true, showLabel: false, labelPos: null }))
+          ratios: getRatios()
         }, true, {});
       }
     }
-
-    renderVerticalLinesAcrossAllPanes();
   }
 
   function syncPriceLinesStyle() {
@@ -3272,7 +3280,7 @@ function initApp() {
     const existing = Array.isArray(s.ratioConfigs) ? s.ratioConfigs : [];
     s.ratioConfigs = ratios.map((_, idx) => ({
       showLine: existing[idx]?.showLine !== false,
-      showLabel: existing[idx]?.showLabel === true,
+      showLabel: existing[idx]?.showLabel !== false,
       labelPos: existing[idx]?.labelPos ? { ...existing[idx].labelPos } : null
     }));
   }
@@ -3400,6 +3408,7 @@ function initApp() {
 
   chartContainer.addEventListener('mousedown', e => {
     if (e.button !== 0 || isDrawMode) return;
+    if (e.target && e.target.closest('#main-zoom-controls, #drawings-panel')) return;
     const rect = chartContainer.getBoundingClientRect();
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
@@ -3409,6 +3418,7 @@ function initApp() {
     const startPt = pixelToPoint(mx, my);
     if (!startPt) return;
 
+    desktopVerticalPanState = null;
     setSelectedTarget(hit.target);
     if (hit.mode === 'ratioLine') {
       e.preventDefault();
@@ -3465,6 +3475,7 @@ function initApp() {
 
   chartContainer.addEventListener('touchstart', e => {
     if (isDrawMode || isPaneResizing || e.touches.length !== 1) return;
+    if (e.target && e.target.closest('#main-zoom-controls, #drawings-panel')) return;
     const t = e.touches[0];
     const rect = chartContainer.getBoundingClientRect();
     const mx = t.clientX - rect.left;
@@ -3592,47 +3603,6 @@ function initApp() {
     }
   });
 
-  // ===== 個別呼叫顯示/隱藏特定線圖數值或線段 =====
-  async function setShapePartVisibility(shapeIndex, subPart, visible, ratioIdx = null) {
-    const s = cloudShapes[shapeIndex];
-    if (!s) return;
-    pushUndoSnapshot();
-    cloudShapes = cloudShapes.map((item, i) => {
-      if (i !== shapeIndex) return item;
-      const copy = JSON.parse(JSON.stringify(item));
-      copy.interval = currentInterval;
-      if (subPart === 'p1Label') {
-        copy.p1LabelHidden = !visible;
-      } else if (subPart === 'p2Label') {
-        copy.p2LabelHidden = !visible;
-      } else if (subPart === 'measureLabel') {
-        copy.labelHidden = !visible;
-      } else if (subPart === 'midPrice') {
-        copy.showMidLine = true;
-        copy.showMidLabel = visible;
-        if (!visible) delete copy.midPricePos;
-      } else if (subPart === 'ratioLine' && ratioIdx != null) {
-        ensureRectRatioConfigs(copy);
-        if (copy.ratioConfigs[ratioIdx]) copy.ratioConfigs[ratioIdx].showLine = visible;
-      } else if (subPart === 'ratioLabel' && ratioIdx != null) {
-        ensureRectRatioConfigs(copy);
-        if (copy.ratioConfigs[ratioIdx]) copy.ratioConfigs[ratioIdx].showLabel = visible;
-      }
-      return copy;
-    });
-
-    if (!visible && selectedTarget && selectedTarget.kind === 'shape' && selectedTarget.index === shapeIndex &&
-        selectedTarget.subPart === subPart && (selectedTarget.ratioIdx ?? null) === (ratioIdx ?? null)) {
-      selectedTarget = null;
-      deleteSelectedBtn.disabled = true;
-    }
-
-    renderDrawings();
-    renderDrawingsList();
-    updateStatusText();
-    await persistCurrentDrawingsAndLabels();
-  }
-
   async function deleteTarget(target) {
     if (!target) return;
     pushUndoSnapshot();
@@ -3703,7 +3673,7 @@ function initApp() {
     if (target.kind === 'shape' && target.subPart === 'midPrice') {
       cloudShapes = cloudShapes.map((s, i) => {
         if (i !== target.index) return s;
-        const copy = { ...s, interval: currentInterval, showMidLabel: false };
+        const copy = { ...s, interval: currentInterval, showMidLine: false };
         delete copy.midPricePos;
         return copy;
       });
@@ -3744,9 +3714,9 @@ function initApp() {
     }
   }
 
-  async function showAllShapeValues(shapeIndex) {
+  async function restoreAllRectRatios(shapeIndex) {
     const s = cloudShapes[shapeIndex];
-    if (!s) return;
+    if (!s || s.type !== 'rect') return;
     pushUndoSnapshot();
     cloudShapes = cloudShapes.map((item, i) => {
       if (i !== shapeIndex) return item;
@@ -3754,18 +3724,11 @@ function initApp() {
       copy.interval = currentInterval;
       delete copy.p1LabelHidden;
       delete copy.p2LabelHidden;
-      delete copy.labelHidden;
-      if (copy.type === 'box') {
-        copy.showMidLine = true;
-        copy.showMidLabel = true;
-      }
-      if (copy.type === 'rect') {
-        ensureRectRatioConfigs(copy);
-        copy.ratioConfigs.forEach(cfg => {
-          cfg.showLine = true;
-          cfg.showLabel = true;
-        });
-      }
+      ensureRectRatioConfigs(copy);
+      copy.ratioConfigs.forEach(cfg => {
+        cfg.showLine = true;
+        cfg.showLabel = true;
+      });
       return copy;
     });
     renderDrawings();
@@ -3798,25 +3761,25 @@ function initApp() {
       return `水平切線 @ ${item.price} (${item.lineWidth || 2}px)`;
     }
     const name = SHAPE_LABELS[item.type] || item.type;
-    if (subPart === 'p1Label') return `└ 起點價格 @ ${item.p1?.price ?? '--'}`;
-    if (subPart === 'p2Label') return `└ 終點價格 @ ${item.p2?.price ?? '--'}`;
+    if (subPart === 'p1Label') return `└ 起點價格標籤 @ ${item.p1?.price ?? '--'}`;
+    if (subPart === 'p2Label') return `└ 終點價格標籤 @ ${item.p2?.price ?? '--'}`;
     if (subPart === 'measureLabel') {
       const st = calcStartToTargetStats(item.p1, item.p2);
-      return `└ 量測百分比/差值 ${st.pctDisplay} (${st.diffStr})`;
+      return `└ 量測百分比/差值標籤 ${st.pctDisplay} (${st.diffStr})`;
     }
     if (item.type === 'rect' && (subPart === 'ratioLine' || subPart === 'ratioLabel') && ratioIdx != null) {
       const ratios = Array.isArray(item.ratios) && item.ratios.length ? item.ratios : getRatios();
       const r = ratios[ratioIdx];
       const targetPrice = Number((item.p2.price + (item.p1.price - item.p2.price) * r).toFixed(2));
-      const partName = subPart === 'ratioLine' ? '倍數線' : '倍數數字';
+      const partName = subPart === 'ratioLine' ? '倍數線' : '倍數價格';
       return `└ ${partName} ${r}x : ${targetPrice}`;
     }
     if (item.type === 'box' && subPart === 'midPrice') {
       const geo = getBoxMidGeometry(item);
-      return `└ 純四方形 1/2 價格 @ ${geo?.displayPrice ?? '--'}`;
+      return `純四方形 1/2 價格 @ ${geo?.displayPrice ?? '--'}`;
     }
     if (item.type === 'vline') {
-      const tStr = formatVlineDateMmDd(item.p1);
+      const tStr = item.p1?.time ? fmtTime(item.p1.time) : `idx:${Math.round(item.p1?.logical || 0)}`;
       return `${name} (${tStr})`;
     }
     if (item.type === 'box') {
@@ -3838,53 +3801,41 @@ function initApp() {
 
     ['current', 'high', 'low'].forEach(mKey => {
       if (!getMarkerCfg(mKey).hidden) {
-        items.push({ kind: 'marker', markerKey: mKey, index: -1, subPart: null, ratioIdx: null, item: null, isVisible: true });
+        items.push({ kind: 'marker', markerKey: mKey, index: -1, subPart: null, ratioIdx: null, item: null });
       }
     });
 
     cloudLines.forEach((item, index) => {
-      items.push({ kind: 'line', markerKey: null, index, subPart: null, ratioIdx: null, item, isVisible: true });
+      items.push({ kind: 'line', markerKey: null, index, subPart: null, ratioIdx: null, item });
     });
-
     cloudShapes.forEach((item, index) => {
-      items.push({ kind: 'shape', markerKey: null, index, subPart: null, ratioIdx: null, item, isVisible: true });
-
-      if (item.type === 'trend' || item.type === 'ray' || item.type === 'rect' || item.type === 'measure') {
-        items.push({
-          kind: 'shape', markerKey: null, index, subPart: 'p1Label', ratioIdx: null, item,
-          isVisible: !item.p1LabelHidden
-        });
-        items.push({
-          kind: 'shape', markerKey: null, index, subPart: 'p2Label', ratioIdx: null, item,
-          isVisible: !item.p2LabelHidden
-        });
+      items.push({ kind: 'shape', markerKey: null, index, subPart: null, ratioIdx: null, item });
+      if ((item.type === 'trend' || item.type === 'ray' || item.type === 'rect' || item.type === 'measure')) {
+        if (!item.p1LabelHidden) {
+          items.push({ kind: 'shape', markerKey: null, index, subPart: 'p1Label', ratioIdx: null, item });
+        }
+        if (!item.p2LabelHidden) {
+          items.push({ kind: 'shape', markerKey: null, index, subPart: 'p2Label', ratioIdx: null, item });
+        }
       }
-      if (item.type === 'measure') {
-        items.push({
-          kind: 'shape', markerKey: null, index, subPart: 'measureLabel', ratioIdx: null, item,
-          isVisible: !item.labelHidden
-        });
+      if (item.type === 'measure' && !item.labelHidden) {
+        items.push({ kind: 'shape', markerKey: null, index, subPart: 'measureLabel', ratioIdx: null, item });
       }
       if (item.type === 'box' && hasBoxMidLine(item)) {
-        items.push({
-          kind: 'shape', markerKey: null, index, subPart: 'midPrice', ratioIdx: null, item,
-          isVisible: hasBoxMidLabel(item)
-        });
+        items.push({ kind: 'shape', markerKey: null, index, subPart: 'midPrice', ratioIdx: null, item });
       }
       if (item.type === 'rect') {
         const ratios = Array.isArray(item.ratios) && item.ratios.length ? item.ratios : getRatios();
         const cfgs = Array.isArray(item.ratioConfigs) ? item.ratioConfigs : [];
         ratios.forEach((_, rIdx) => {
           const showLine = cfgs[rIdx]?.showLine !== false;
-          const showLabel = cfgs[rIdx]?.showLabel === true;
-          items.push({
-            kind: 'shape', markerKey: null, index, subPart: 'ratioLine', ratioIdx: rIdx, item,
-            isVisible: showLine
-          });
-          items.push({
-            kind: 'shape', markerKey: null, index, subPart: 'ratioLabel', ratioIdx: rIdx, item,
-            isVisible: showLabel
-          });
+          const showLabel = cfgs[rIdx]?.showLabel !== false;
+          if (showLine) {
+            items.push({ kind: 'shape', markerKey: null, index, subPart: 'ratioLine', ratioIdx: rIdx, item });
+          }
+          if (showLabel) {
+            items.push({ kind: 'shape', markerKey: null, index, subPart: 'ratioLabel', ratioIdx: rIdx, item });
+          }
         });
       }
     });
@@ -3894,7 +3845,7 @@ function initApp() {
       return;
     }
 
-    drawingsListEl.innerHTML = items.map(({ kind, markerKey, index, subPart, ratioIdx, item, isVisible }) => {
+    drawingsListEl.innerHTML = items.map(({ kind, markerKey, index, subPart, ratioIdx, item }) => {
       const isSel = selectedTarget &&
         selectedTarget.kind === kind &&
         (kind === 'marker' ? selectedTarget.markerKey === markerKey : (
@@ -3916,53 +3867,29 @@ function initApp() {
       const subAttr = subPart ? ` data-subpart="${subPart}"` : '';
       const rIdxAttr = ratioIdx != null ? ` data-ratioidx="${ratioIdx}"` : '';
 
-      let hasHiddenValues = false;
-      if (!subPart && item) {
-        if (item.type === 'rect') {
-          const ratios = Array.isArray(item.ratios) && item.ratios.length ? item.ratios : getRatios();
-          const cfgs = Array.isArray(item.ratioConfigs) ? item.ratioConfigs : [];
-          hasHiddenValues = Boolean(
-            item.p1LabelHidden ||
-            item.p2LabelHidden ||
-            ratios.some((_, rIdx) => cfgs[rIdx]?.showLine === false || cfgs[rIdx]?.showLabel !== true)
-          );
-        } else if (item.type === 'trend' || item.type === 'ray') {
-          hasHiddenValues = Boolean(item.p1LabelHidden || item.p2LabelHidden);
-        } else if (item.type === 'measure') {
-          hasHiddenValues = Boolean(item.p1LabelHidden || item.p2LabelHidden || item.labelHidden);
-        } else if (item.type === 'box') {
-          hasHiddenValues = !hasBoxMidLabel(item);
-        }
+      let hasHiddenRatioPart = false;
+      if (!subPart && item?.type === 'rect') {
+        const ratios = Array.isArray(item.ratios) && item.ratios.length ? item.ratios : getRatios();
+        const cfgs = Array.isArray(item.ratioConfigs) ? item.ratioConfigs : [];
+        hasHiddenRatioPart = ratios.some((_, rIdx) => cfgs[rIdx]?.showLine === false || cfgs[rIdx]?.showLabel === false);
       }
 
-      const showAllBtnHtml = hasHiddenValues
-        ? `<button class="item-showall-btn" data-index="${index}" style="background:#26324d;color:#90caf9;border:1px solid #3c4f7a;border-radius:4px;padding:2px 6px;font-size:11px;cursor:pointer;margin-right:4px;">全顯數值</button>`
+      const restoreBtnHtml = hasHiddenRatioPart
+        ? `<button class="item-restore-btn" data-index="${index}" style="background:#26324d;color:#90caf9;border:1px solid #3c4f7a;border-radius:4px;padding:2px 6px;font-size:11px;cursor:pointer;margin-right:4px;">恢復線/字</button>`
         : '';
 
-      let actionBtnHtml = '';
-      if (subPart) {
-        if (isVisible) {
-          actionBtnHtml = `<button class="item-toggle-vis-btn" data-index="${index}" data-visible="0"${subAttr}${rIdxAttr} style="background:#5a2630;color:#ffcdd2;border:1px solid #8e3b4a;border-radius:4px;padding:2px 6px;font-size:11px;cursor:pointer;">隱藏</button>`;
-        } else {
-          actionBtnHtml = `<button class="item-toggle-vis-btn" data-index="${index}" data-visible="1"${subAttr}${rIdxAttr} style="background:#1f4738;color:#a5d6a7;border:1px solid #2e6b54;border-radius:4px;padding:2px 6px;font-size:11px;cursor:pointer;">顯示</button>`;
-        }
-      } else {
-        actionBtnHtml = `<button class="item-del-btn" data-kind="${kind}" data-index="${index}"${mAttr}${subAttr}${rIdxAttr}>刪除</button>`;
-      }
-
       const desc = describeItem(kind, item, subPart, ratioIdx, markerKey);
-      const statusSuffix = subPart && !isVisible ? ' <span style="color:#78909c;font-size:10.5px;">(隱藏中)</span>' : '';
 
       return `
-        <div class="draw-item ${isSel ? 'selected' : ''}" data-kind="${kind}" data-index="${index}" data-visible="${isVisible ? '1' : '0'}"${mAttr}${subAttr}${rIdxAttr}>
-          <div class="draw-item-info" style="${subPart && !isVisible ? 'opacity:0.65;' : ''}">
+        <div class="draw-item ${isSel ? 'selected' : ''}" data-kind="${kind}" data-index="${index}"${mAttr}${subAttr}${rIdxAttr}>
+          <div class="draw-item-info">
             <input type="checkbox" class="batch-chk" data-kind="${kind}" data-index="${index}"${mAttr}${subAttr}${rIdxAttr} />
             <span class="color-dot" style="background:${color}"></span>
-            <span title="${desc}">${desc}${statusSuffix}</span>
+            <span title="${desc}">${desc}</span>
           </div>
           <div style="display:flex;align-items:center;">
-            ${showAllBtnHtml}
-            ${actionBtnHtml}
+            ${restoreBtnHtml}
+            <button class="item-del-btn" data-kind="${kind}" data-index="${index}"${mAttr}${subAttr}${rIdxAttr}>刪除</button>
           </div>
         </div>
       `;
@@ -3973,8 +3900,7 @@ function initApp() {
         if (
           e.target.classList.contains('batch-chk') ||
           e.target.classList.contains('item-del-btn') ||
-          e.target.classList.contains('item-showall-btn') ||
-          e.target.classList.contains('item-toggle-vis-btn')
+          e.target.classList.contains('item-restore-btn')
         ) return;
         const t = { kind: row.dataset.kind, index: Number(row.dataset.index) };
         if (row.dataset.markerkey) t.markerKey = row.dataset.markerkey;
@@ -3987,8 +3913,7 @@ function initApp() {
         if (
           e.target.classList.contains('batch-chk') ||
           e.target.classList.contains('item-del-btn') ||
-          e.target.classList.contains('item-showall-btn') ||
-          e.target.classList.contains('item-toggle-vis-btn')
+          e.target.classList.contains('item-restore-btn')
         ) return;
         const kind = row.dataset.kind;
         const idx = Number(row.dataset.index);
@@ -4000,21 +3925,10 @@ function initApp() {
       };
     });
 
-    drawingsListEl.querySelectorAll('.item-showall-btn').forEach(btn => {
+    drawingsListEl.querySelectorAll('.item-restore-btn').forEach(btn => {
       btn.onclick = async e => {
         e.stopPropagation();
-        await showAllShapeValues(Number(btn.dataset.index));
-      };
-    });
-
-    drawingsListEl.querySelectorAll('.item-toggle-vis-btn').forEach(btn => {
-      btn.onclick = async e => {
-        e.stopPropagation();
-        const idx = Number(btn.dataset.index);
-        const subPart = btn.dataset.subpart;
-        const nextVisible = btn.dataset.visible === '1';
-        const ratioIdx = btn.dataset.ratioidx !== undefined ? Number(btn.dataset.ratioidx) : null;
-        await setShapePartVisibility(idx, subPart, nextVisible, ratioIdx);
+        await restoreAllRectRatios(Number(btn.dataset.index));
       };
     });
 
@@ -4086,7 +4000,7 @@ function initApp() {
         }
         if (midDelSet.has(origIdx)) {
           copy.interval = currentInterval;
-          copy.showMidLabel = false;
+          copy.showMidLine = false;
           delete copy.midPricePos;
         }
         if (copy.type === 'rect' && (ratioLineDelMap.has(origIdx) || ratioLabelDelMap.has(origIdx))) {
@@ -4117,31 +4031,20 @@ function initApp() {
     await persistCurrentDrawingsAndLabels();
   };
 
-  function captureCurrentLogicalRange() {
-    if (!hasInitialRangeApplied) return;
-    const r = chart.timeScale().getVisibleLogicalRange();
-    if (r && Number.isFinite(r.from) && Number.isFinite(r.to)) {
-      preservedLogicalRange = { from: r.from, to: r.to };
-    }
-  }
-
   chart.timeScale().subscribeVisibleLogicalRangeChange(r => {
     if (!r) return;
-    captureCurrentLogicalRange();
     volChart.timeScale().setVisibleLogicalRange(r);
     if (subIndicatorContainer.style.display !== 'none') subChart.timeScale().setVisibleLogicalRange(r);
     renderDrawings();
   });
   volChart.timeScale().subscribeVisibleLogicalRangeChange(r => {
     if (!r) return;
-    captureCurrentLogicalRange();
     chart.timeScale().setVisibleLogicalRange(r);
     if (subIndicatorContainer.style.display !== 'none') subChart.timeScale().setVisibleLogicalRange(r);
     renderDrawings();
   });
   subChart.timeScale().subscribeVisibleLogicalRangeChange(r => {
     if (!r) return;
-    captureCurrentLogicalRange();
     chart.timeScale().setVisibleLogicalRange(r);
     volChart.timeScale().setVisibleLogicalRange(r);
     renderDrawings();
@@ -4295,7 +4198,7 @@ function initApp() {
     if (fitView) {
       mainScaleMargins = { top: 0.14, bottom: 0.08 };
       chart.priceScale('right').applyOptions({ autoScale: true, scaleMargins: { ...mainScaleMargins } });
-      applyDefaultVisibleRange(candles, false);
+      applyDefaultVisibleRange(candles);
     }
     syncAllChartSizes();
     requestAnimationFrame(renderDrawings);
@@ -4558,7 +4461,6 @@ function initApp() {
   function switchSymbol(s) {
     const clean = s.trim().toUpperCase();
     if (!clean) return;
-    captureCurrentLogicalRange();
     if (liveTimer) clearInterval(liveTimer);
     isDrawMode = false;
     pendingPoint = null;
@@ -4618,7 +4520,7 @@ function initApp() {
       const src = matchIdx !== -1 ? oldConfigs[matchIdx] : oldConfigs[idx];
       return {
         showLine: src?.showLine !== false,
-        showLabel: src?.showLabel === true,
+        showLabel: src?.showLabel !== false,
         labelPos: src?.labelPos ? { ...src.labelPos } : null
       };
     });
@@ -4843,32 +4745,21 @@ function initApp() {
         color,
         lineWidth
       };
-
-      if (tool === 'trend' || tool === 'ray') {
-        shape.p1LabelHidden = true;
-        shape.p2LabelHidden = true;
-      }
       if (tool === 'box') {
         shape.showMidLine = true;
-        shape.showMidLabel = false;
       }
       if (tool === 'rect') {
         const ratios = getRatios();
         shape.ratios = ratios;
-        shape.p1LabelHidden = true;
-        shape.p2LabelHidden = true;
         shape.ratioConfigs = ratios.map(() => ({
           showLine: true,
-          showLabel: false,
+          showLabel: true,
           labelPos: null
         }));
       }
       if (tool === 'measure') {
         const midLogical = (p1.logical + p2.logical) / 2;
         const midPrice = (p1.price + p2.price) / 2;
-        shape.p1LabelHidden = true;
-        shape.p2LabelHidden = true;
-        shape.labelHidden = true;
         shape.labelPos = {
           logical: Number(midLogical.toFixed(3)),
           time: logicalToTime(midLogical),
@@ -4883,8 +4774,6 @@ function initApp() {
   });
 
   chartContainer.addEventListener('wheel', () => requestAnimationFrame(renderDrawings), { passive: true });
-  volumeContainer.addEventListener('wheel', () => requestAnimationFrame(renderDrawings), { passive: true });
-  subIndicatorContainer.addEventListener('wheel', () => requestAnimationFrame(renderDrawings), { passive: true });
   chartContainer.addEventListener('pointermove', () => { if (cloudShapes.length || pendingPoint || lastCandles.length) requestAnimationFrame(renderDrawings); });
 
   [toggleMa, toggleBb, toggleDeduct].forEach(el => {
