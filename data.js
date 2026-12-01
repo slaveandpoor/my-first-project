@@ -186,7 +186,7 @@ window.MarketAPI = {
   },
 
   async queryYahoo(sym, intv, customRange = null) {
-    const rangeMap = { '60m': '1mo', '1d': '2y', '1wk': '5y', '1mo': 'max' };
+    const rangeMap = { '60m': '1y', '1d': '2y', '1wk': '5y', '1mo': 'max' };
     const range = customRange || rangeMap[intv] || '2y';
     const hosts = ['query1.finance.yahoo.com', 'query2.finance.yahoo.com'];
 
