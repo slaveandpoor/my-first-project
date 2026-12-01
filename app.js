@@ -1205,6 +1205,8 @@ function initApp() {
   let activeSnapLabel = '';
   let mobileVerticalPanState = null;
   let mainScaleMargins = { top: 0.14, bottom: 0.08 };
+  let preservedLogicalRange = null;
+  let hasInitialRangeApplied = false;
 
   try {
     const cached = JSON.parse(localStorage.getItem(WL_LOCAL_KEY) || 'null');
@@ -1652,23 +1654,50 @@ function initApp() {
     timeScale: { borderColor: '#2a2e39', timeVisible: false, tickMarkFormatter: formatAxisTick }
   });
 
-  function applyDefaultVisibleRange(candles) {
+  function applyLogicalRangeToCharts(range) {
+    if (!range) return;
+    chart.timeScale().setVisibleLogicalRange(range);
+    volChart.timeScale().setVisibleLogicalRange(range);
+    if (subIndicatorContainer.style.display !== 'none') {
+      subChart.timeScale().setVisibleLogicalRange(range);
+    }
+  }
+
+  function applyDefaultVisibleRange(candles, forceDefault = false) {
     if (!candles || !candles.length) return;
     const total = candles.length;
-    const defaultBarsMap = {
-      '1mo': 120,
-      '1wk': 130,
-      '1d': 150,
-      '60m': 160
-    };
-    const showBars = defaultBarsMap[currentInterval] || 140;
+
+    if (!forceDefault && preservedLogicalRange && Number.isFinite(preservedLogicalRange.from) && Number.isFinite(preservedLogicalRange.to)) {
+      applyLogicalRangeToCharts({
+        from: preservedLogicalRange.from,
+        to: preservedLogicalRange.to
+      });
+      return;
+    }
+
+    let showBars;
+    if (isMobile()) {
+      const mobileBarsMap = {
+        '1mo': 120,
+        '1wk': 130,
+        '1d': 150,
+        '60m': 160
+      };
+      showBars = mobileBarsMap[currentInterval] || 140;
+    } else {
+      // 電腦瀏覽時預設 11 個月
+      const desktop11MonthsBarsMap = {
+        '1mo': 11,
+        '1wk': 48,
+        '1d': 235,
+        '60m': 1175
+      };
+      showBars = desktop11MonthsBarsMap[currentInterval] || 235;
+    }
+
     if (total > showBars) {
       const range = { from: total - showBars, to: total + 2 };
-      chart.timeScale().setVisibleLogicalRange(range);
-      volChart.timeScale().setVisibleLogicalRange(range);
-      if (subIndicatorContainer.style.display !== 'none') {
-        subChart.timeScale().setVisibleLogicalRange(range);
-      }
+      applyLogicalRangeToCharts(range);
     } else {
       chart.timeScale().fitContent();
       volChart.timeScale().fitContent();
@@ -1676,12 +1705,14 @@ function initApp() {
         subChart.timeScale().fitContent();
       }
     }
+    hasInitialRangeApplied = true;
   }
 
   // ===== 一鍵回標準位置與大小 =====
   function resetToStandardView() {
     customPaneHeights = null;
     mobileVerticalPanState = null;
+    preservedLogicalRange = null;
     mainScaleMargins = { top: 0.14, bottom: 0.08 };
     chart.priceScale('right').applyOptions({
       autoScale: true,
@@ -1693,7 +1724,9 @@ function initApp() {
     }
     syncAllChartSizes();
     if (lastCandles.length) {
-      applyDefaultVisibleRange(lastCandles);
+      applyDefaultVisibleRange(lastCandles, true);
+      const curRange = chart.timeScale().getVisibleLogicalRange();
+      if (curRange) preservedLogicalRange = { from: curRange.from, to: curRange.to };
       keyboardBarIndex = lastCandles.length - 1;
       activeSnapLabel = '';
       updateLegends(lastCandles.at(-1));
@@ -2668,7 +2701,6 @@ function initApp() {
     const bottomRect = bottomPaneEl ? bottomPaneEl.getBoundingClientRect() : wrapRect;
     const bottomPaneTop = Math.max(0, bottomRect.top - wrapRect.top);
     const bottomPaneBottom = Math.max(bottomPaneTop + 20, Math.min(fh, bottomRect.bottom - wrapRect.top));
-    // 最下方附圖內部底部（預留底部時間軸高度約 26px）
     const dateTagY = Math.max(bottomPaneTop + 12, bottomPaneBottom - 34);
 
     fullVlineCtx.save();
@@ -2714,7 +2746,6 @@ function initApp() {
 
   function drawSingleShape(shape, isPreview = false, highlightState = {}) {
     if (shape.type === 'vline') {
-      // 垂直切線主線與最下方附圖日期由 renderVerticalLinesAcrossAllPanes() 跨三圖繪製，此處僅在選取時繪製主圖控制點
       if (highlightState.shape) {
         const p1 = pointToPixel(shape.p1);
         const h = chartContainer.clientHeight;
@@ -4086,20 +4117,31 @@ function initApp() {
     await persistCurrentDrawingsAndLabels();
   };
 
+  function captureCurrentLogicalRange() {
+    if (!hasInitialRangeApplied) return;
+    const r = chart.timeScale().getVisibleLogicalRange();
+    if (r && Number.isFinite(r.from) && Number.isFinite(r.to)) {
+      preservedLogicalRange = { from: r.from, to: r.to };
+    }
+  }
+
   chart.timeScale().subscribeVisibleLogicalRangeChange(r => {
     if (!r) return;
+    captureCurrentLogicalRange();
     volChart.timeScale().setVisibleLogicalRange(r);
     if (subIndicatorContainer.style.display !== 'none') subChart.timeScale().setVisibleLogicalRange(r);
     renderDrawings();
   });
   volChart.timeScale().subscribeVisibleLogicalRangeChange(r => {
     if (!r) return;
+    captureCurrentLogicalRange();
     chart.timeScale().setVisibleLogicalRange(r);
     if (subIndicatorContainer.style.display !== 'none') subChart.timeScale().setVisibleLogicalRange(r);
     renderDrawings();
   });
   subChart.timeScale().subscribeVisibleLogicalRangeChange(r => {
     if (!r) return;
+    captureCurrentLogicalRange();
     chart.timeScale().setVisibleLogicalRange(r);
     volChart.timeScale().setVisibleLogicalRange(r);
     renderDrawings();
@@ -4253,7 +4295,7 @@ function initApp() {
     if (fitView) {
       mainScaleMargins = { top: 0.14, bottom: 0.08 };
       chart.priceScale('right').applyOptions({ autoScale: true, scaleMargins: { ...mainScaleMargins } });
-      applyDefaultVisibleRange(candles);
+      applyDefaultVisibleRange(candles, false);
     }
     syncAllChartSizes();
     requestAnimationFrame(renderDrawings);
@@ -4516,6 +4558,7 @@ function initApp() {
   function switchSymbol(s) {
     const clean = s.trim().toUpperCase();
     if (!clean) return;
+    captureCurrentLogicalRange();
     if (liveTimer) clearInterval(liveTimer);
     isDrawMode = false;
     pendingPoint = null;
@@ -4801,7 +4844,6 @@ function initApp() {
         lineWidth
       };
 
-      // 除水平切線與垂直切線外，所有帶數值線圖剛畫完皆不顯示數值（起終點也沒數字），事後於清單個別呼叫顯示
       if (tool === 'trend' || tool === 'ray') {
         shape.p1LabelHidden = true;
         shape.p2LabelHidden = true;
