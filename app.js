@@ -427,7 +427,16 @@ function initApp() {
     const rawLines = Array.isArray(data?.lines) ? data.lines : [];
     const rawShapes = Array.isArray(data?.shapes) ? data.shapes : [];
     const lines = rawLines.filter(item => !item.interval || item.interval === intv);
-    const shapes = rawShapes.filter(item => !item.interval || item.interval === intv);
+    const shapes = rawShapes.filter(item => !item.interval || item.interval === intv).map(s => {
+      if (s?.type === 'box') {
+        return {
+          ...s,
+          showMidLine: s.showMidLine !== false,
+          showMidPrice: s.showMidPrice !== false
+        };
+      }
+      return s;
+    });
     const markerLabels = (data?.markerLabels && typeof data.markerLabels === 'object')
       ? JSON.parse(JSON.stringify(data.markerLabels))
       : {};
@@ -535,6 +544,7 @@ function initApp() {
       delete copy.midPricePos;
       if (copy.type === 'box') {
         copy.showMidLine = true;
+        copy.showMidPrice = true;
       }
       if (copy.type === 'rect') {
         ensureRectRatioConfigs(copy);
@@ -559,6 +569,7 @@ function initApp() {
   }
 
   const BUILTIN_GROUP_PREFIX = 'grp_builtin_';
+  const UNIFIED_ORDER_LOCAL_KEY = 'unified_group_order_v1';
   const BUILTIN_ORDER_LOCAL_KEY = 'builtin_group_order_v1';
   const DEFAULT_WATCHLIST_GROUPS = [
     {
@@ -585,7 +596,7 @@ function initApp() {
   const WL_LOCAL_KEY = 'market_watchlist_groups_v1';
   let watchlistGroups = [];
   let builtinMarketGroups = [];
-  let builtinGroupOrder = [];
+  let unifiedGroupOrder = [];
   let activeGroupId = null;
   let watchlistInitialized = false;
   let lookupSeq = 0;
@@ -606,52 +617,89 @@ function initApp() {
     return `${BUILTIN_GROUP_PREFIX}${clean || 'default'}`;
   }
 
-  function loadLocalBuiltinOrder() {
+  function loadLocalUnifiedOrder() {
     try {
-      const raw = JSON.parse(localStorage.getItem(BUILTIN_ORDER_LOCAL_KEY) || 'null');
-      return Array.isArray(raw) ? raw.filter(Boolean) : [];
+      const raw = JSON.parse(localStorage.getItem(UNIFIED_ORDER_LOCAL_KEY) || 'null');
+      if (Array.isArray(raw) && raw.length) return raw.filter(Boolean);
+      const legacy = JSON.parse(localStorage.getItem(BUILTIN_ORDER_LOCAL_KEY) || 'null');
+      return Array.isArray(legacy) ? legacy.filter(Boolean) : [];
     } catch (e) {
       return [];
     }
   }
 
-  function saveLocalBuiltinOrder() {
+  function saveLocalUnifiedOrder() {
     try {
-      localStorage.setItem(BUILTIN_ORDER_LOCAL_KEY, JSON.stringify(builtinGroupOrder));
+      localStorage.setItem(UNIFIED_ORDER_LOCAL_KEY, JSON.stringify(unifiedGroupOrder));
     } catch (e) {}
   }
 
-  async function saveBuiltinGroupOrder() {
-    builtinGroupOrder = builtinMarketGroups.map(g => g.id);
-    saveLocalBuiltinOrder();
+  function getOrderedAllGroups() {
+    const rawAll = [
+      ...builtinMarketGroups.map((g, idx) => ({ ...g, isBuiltin: true, _defaultRank: idx })),
+      ...watchlistGroups.map((g, idx) => ({ ...g, isBuiltin: false, _defaultRank: builtinMarketGroups.length + idx }))
+    ];
+    if (!unifiedGroupOrder.length) {
+      unifiedGroupOrder = rawAll.map(g => g.id);
+      saveLocalUnifiedOrder();
+    }
+    const rankMap = new Map(unifiedGroupOrder.map((id, idx) => [id, idx]));
+    rawAll.sort((a, b) => {
+      const ra = rankMap.has(a.id) ? rankMap.get(a.id) : 10000 + a._defaultRank;
+      const rb = rankMap.has(b.id) ? rankMap.get(b.id) : 10000 + b._defaultRank;
+      if (ra !== rb) return ra - rb;
+      return a._defaultRank - b._defaultRank;
+    });
+    return rawAll;
+  }
+
+  function syncGroupArraysFromUnifiedList(orderedList) {
+    unifiedGroupOrder = orderedList.map(g => g.id);
+    saveLocalUnifiedOrder();
+
+    const builtinMap = new Map(builtinMarketGroups.map(g => [g.id, g]));
+    const wlMap = new Map(watchlistGroups.map(g => [g.id, g]));
+
+    const nextBuiltin = [];
+    const nextWl = [];
+
+    orderedList.forEach(entry => {
+      if (builtinMap.has(entry.id)) {
+        nextBuiltin.push(builtinMap.get(entry.id));
+      } else if (wlMap.has(entry.id)) {
+        nextWl.push(wlMap.get(entry.id));
+      }
+    });
+
+    builtinMarketGroups.forEach(g => {
+      if (!nextBuiltin.some(x => x.id === g.id)) nextBuiltin.push(g);
+    });
+    watchlistGroups.forEach(g => {
+      if (!nextWl.some(x => x.id === g.id)) nextWl.push(g);
+    });
+
+    builtinMarketGroups = nextBuiltin;
+    watchlistGroups = nextWl;
+  }
+
+  async function saveUnifiedGroupOrder(orderedList = null) {
+    const list = orderedList || getOrderedAllGroups();
+    syncGroupArraysFromUnifiedList(list);
+    favMap = getFlatFavMap();
+    saveLocalWatchlist();
+    renderWatchlistDropdown();
     renderGroupSwitcherBar();
     if (watchlistBackdrop?.classList.contains('open')) {
       renderWatchlistManagerModal();
     }
     try {
-      await db.collection('user_settings').doc('builtin_group_order_v1').set({
-        order: builtinGroupOrder,
+      await db.collection('user_settings').doc('unified_group_order_v1').set({
+        order: unifiedGroupOrder,
         updatedAt: Date.now()
       }, { merge: true });
     } catch (e) {
-      console.warn('同步固定群組順序失敗:', e);
+      console.warn('同步群組交叉排序失敗:', e);
     }
-  }
-
-  function applyBuiltinGroupOrder() {
-    if (!builtinMarketGroups.length) return;
-    if (!builtinGroupOrder.length) {
-      builtinGroupOrder = builtinMarketGroups.map(g => g.id);
-    }
-    const orderMap = new Map(builtinGroupOrder.map((id, idx) => [id, idx]));
-    builtinMarketGroups.sort((a, b) => {
-      const ia = orderMap.has(a.id) ? orderMap.get(a.id) : 9999;
-      const ib = orderMap.has(b.id) ? orderMap.get(b.id) : 9999;
-      if (ia !== ib) return ia - ib;
-      return a._origIdx - b._origIdx;
-    });
-    builtinGroupOrder = builtinMarketGroups.map(g => g.id);
-    saveLocalBuiltinOrder();
   }
 
   function buildBuiltinMarketGroups() {
@@ -718,11 +766,13 @@ function initApp() {
     }
 
     builtinMarketGroups = orderedIds.map(id => groupsById.get(id));
-    applyBuiltinGroupOrder();
+    if (unifiedGroupOrder.length) {
+      syncGroupArraysFromUnifiedList(getOrderedAllGroups());
+    }
   }
 
   function getAllGroupsIncludingBuiltin() {
-    return [...builtinMarketGroups, ...watchlistGroups];
+    return getOrderedAllGroups();
   }
 
   function getFallbackBuiltinGroupId() {
@@ -732,7 +782,7 @@ function initApp() {
   function ensureActiveGroupValid() {
     const allGroups = getAllGroupsIncludingBuiltin();
     if (!activeGroupId || !allGroups.some(g => g.id === activeGroupId)) {
-      const matched = findWatchlistItem(currentSymbol);
+      const matched = findWatchlistItem(currentSymbol) || findBuiltinWatchlistItem(currentSymbol);
       activeGroupId = matched ? matched.group.id : getFallbackBuiltinGroupId();
     }
   }
@@ -1006,6 +1056,10 @@ function initApp() {
         groups: watchlistGroups,
         updatedAt: Date.now()
       }, { merge: true });
+      await db.collection('user_settings').doc('unified_group_order_v1').set({
+        order: getOrderedAllGroups().map(g => g.id),
+        updatedAt: Date.now()
+      }, { merge: true });
     } catch (e) {
       console.warn('同步自選分類失敗:', e);
     }
@@ -1067,79 +1121,86 @@ function initApp() {
 
     wlGroupsContainer.innerHTML = '';
 
-    // 固定群組：依不同群組獨立分類，且固定群組可調整前後位置，群組內股票順序與其餘不變
-    builtinMarketGroups.forEach((bGrp, bIdx) => {
-      const builtinCard = document.createElement('div');
-      builtinCard.className = 'wl-group-card';
+    const orderedGroups = getOrderedAllGroups();
 
-      const bHead = document.createElement('div');
-      bHead.className = 'wl-group-head';
+    orderedGroups.forEach((grp, allIdx) => {
+      if (grp.isBuiltin) {
+        const bGrp = builtinMarketGroups.find(g => g.id === grp.id) || grp;
+        const builtinCard = document.createElement('div');
+        builtinCard.className = 'wl-group-card';
 
-      const bTitle = document.createElement('div');
-      bTitle.className = 'wl-group-title';
-      bTitle.textContent = `${bGrp.name}（固定內建 · ${(bGrp.items || []).length}）`;
+        const bHead = document.createElement('div');
+        bHead.className = 'wl-group-head';
 
-      const bActions = document.createElement('div');
-      bActions.className = 'wl-group-actions';
+        const bTitle = document.createElement('div');
+        bTitle.className = 'wl-group-title';
+        bTitle.textContent = `${bGrp.name}（固定內建 · ${(bGrp.items || []).length}）`;
 
-      const bUpBtn = document.createElement('button');
-      bUpBtn.className = 'wl-mini-btn';
-      bUpBtn.textContent = '↑ 群組前移';
-      bUpBtn.disabled = bIdx === 0;
-      bUpBtn.onclick = async () => {
-        [builtinMarketGroups[bIdx - 1], builtinMarketGroups[bIdx]] = [builtinMarketGroups[bIdx], builtinMarketGroups[bIdx - 1]];
-        await saveBuiltinGroupOrder();
-      };
+        const bActions = document.createElement('div');
+        bActions.className = 'wl-group-actions';
 
-      const bDownBtn = document.createElement('button');
-      bDownBtn.className = 'wl-mini-btn';
-      bDownBtn.textContent = '↓ 群組後移';
-      bDownBtn.disabled = bIdx === builtinMarketGroups.length - 1;
-      bDownBtn.onclick = async () => {
-        [builtinMarketGroups[bIdx + 1], builtinMarketGroups[bIdx]] = [builtinMarketGroups[bIdx], builtinMarketGroups[bIdx + 1]];
-        await saveBuiltinGroupOrder();
-      };
-
-      const bSwitchBtn = document.createElement('button');
-      bSwitchBtn.className = 'wl-mini-btn';
-      bSwitchBtn.textContent = '▶ 切至此群組第1檔';
-      bSwitchBtn.onclick = () => {
-        watchlistBackdrop.classList.remove('open');
-        switchToGroupFirstStock(bGrp.id);
-      };
-
-      bActions.append(bUpBtn, bDownBtn, bSwitchBtn);
-      bHead.append(bTitle, bActions);
-      builtinCard.appendChild(bHead);
-
-      const bItemsWrap = document.createElement('div');
-      bItemsWrap.className = 'wl-items';
-      (bGrp.items || []).forEach((it, iIdx) => {
-        const row = document.createElement('div');
-        row.className = 'wl-item-row';
-        const left = document.createElement('div');
-        left.className = 'wl-item-left';
-        const badge = document.createElement('span');
-        badge.className = 'wl-sym-badge';
-        badge.textContent = `${iIdx + 1}. ${it.symbol}`;
-        badge.onclick = () => {
-          activeGroupId = bGrp.id;
-          renderGroupSwitcherBar();
-          watchlistBackdrop.classList.remove('open');
-          switchSymbol(it.symbol);
+        const bUpBtn = document.createElement('button');
+        bUpBtn.className = 'wl-mini-btn';
+        bUpBtn.textContent = '↑ 群組前移';
+        bUpBtn.disabled = allIdx === 0;
+        bUpBtn.onclick = async () => {
+          const next = [...orderedGroups];
+          [next[allIdx - 1], next[allIdx]] = [next[allIdx], next[allIdx - 1]];
+          await saveUnifiedGroupOrder(next);
         };
-        const nameSpan = document.createElement('span');
-        nameSpan.className = 'wl-name-text';
-        nameSpan.textContent = it.label || it.symbol;
-        left.append(badge, nameSpan);
-        row.appendChild(left);
-        bItemsWrap.appendChild(row);
-      });
-      builtinCard.appendChild(bItemsWrap);
-      wlGroupsContainer.appendChild(builtinCard);
-    });
 
-    watchlistGroups.forEach((grp, gIdx) => {
+        const bDownBtn = document.createElement('button');
+        bDownBtn.className = 'wl-mini-btn';
+        bDownBtn.textContent = '↓ 群組後移';
+        bDownBtn.disabled = allIdx === orderedGroups.length - 1;
+        bDownBtn.onclick = async () => {
+          const next = [...orderedGroups];
+          [next[allIdx + 1], next[allIdx]] = [next[allIdx], next[allIdx + 1]];
+          await saveUnifiedGroupOrder(next);
+        };
+
+        const bSwitchBtn = document.createElement('button');
+        bSwitchBtn.className = 'wl-mini-btn';
+        bSwitchBtn.textContent = '▶ 切至此群組第1檔';
+        bSwitchBtn.onclick = () => {
+          watchlistBackdrop.classList.remove('open');
+          switchToGroupFirstStock(bGrp.id);
+        };
+
+        bActions.append(bUpBtn, bDownBtn, bSwitchBtn);
+        bHead.append(bTitle, bActions);
+        builtinCard.appendChild(bHead);
+
+        const bItemsWrap = document.createElement('div');
+        bItemsWrap.className = 'wl-items';
+        (bGrp.items || []).forEach((it, iIdx) => {
+          const row = document.createElement('div');
+          row.className = 'wl-item-row';
+          const left = document.createElement('div');
+          left.className = 'wl-item-left';
+          const badge = document.createElement('span');
+          badge.className = 'wl-sym-badge';
+          badge.textContent = `${iIdx + 1}. ${it.symbol}`;
+          badge.onclick = () => {
+            activeGroupId = bGrp.id;
+            renderGroupSwitcherBar();
+            watchlistBackdrop.classList.remove('open');
+            switchSymbol(it.symbol);
+          };
+          const nameSpan = document.createElement('span');
+          nameSpan.className = 'wl-name-text';
+          nameSpan.textContent = it.label || it.symbol;
+          left.append(badge, nameSpan);
+          row.appendChild(left);
+          bItemsWrap.appendChild(row);
+        });
+        builtinCard.appendChild(bItemsWrap);
+        wlGroupsContainer.appendChild(builtinCard);
+        return;
+      }
+
+      const wGrp = watchlistGroups.find(g => g.id === grp.id) || grp;
+      const gIdx = watchlistGroups.findIndex(g => g.id === wGrp.id);
       const card = document.createElement('div');
       card.className = 'wl-group-card';
 
@@ -1148,7 +1209,7 @@ function initApp() {
 
       const titleBox = document.createElement('div');
       titleBox.className = 'wl-group-title';
-      titleBox.textContent = `${grp.name}（${(grp.items || []).length}）`;
+      titleBox.textContent = `${wGrp.name}（${(wGrp.items || []).length}）`;
 
       const actions = document.createElement('div');
       actions.className = 'wl-group-actions';
@@ -1158,34 +1219,36 @@ function initApp() {
       btnSwitchGrp.textContent = '▶ 切至此群組第1檔';
       btnSwitchGrp.onclick = () => {
         watchlistBackdrop.classList.remove('open');
-        switchToGroupFirstStock(grp.id);
+        switchToGroupFirstStock(wGrp.id);
       };
 
       const btnUpGrp = document.createElement('button');
       btnUpGrp.className = 'wl-mini-btn';
       btnUpGrp.textContent = '↑ 族群上移';
-      btnUpGrp.disabled = gIdx === 0;
+      btnUpGrp.disabled = allIdx === 0;
       btnUpGrp.onclick = async () => {
-        [watchlistGroups[gIdx - 1], watchlistGroups[gIdx]] = [watchlistGroups[gIdx], watchlistGroups[gIdx - 1]];
-        await saveWatchlistGroups();
+        const next = [...orderedGroups];
+        [next[allIdx - 1], next[allIdx]] = [next[allIdx], next[allIdx - 1]];
+        await saveUnifiedGroupOrder(next);
       };
 
       const btnDownGrp = document.createElement('button');
       btnDownGrp.className = 'wl-mini-btn';
       btnDownGrp.textContent = '↓ 族群下移';
-      btnDownGrp.disabled = gIdx === watchlistGroups.length - 1;
+      btnDownGrp.disabled = allIdx === orderedGroups.length - 1;
       btnDownGrp.onclick = async () => {
-        [watchlistGroups[gIdx + 1], watchlistGroups[gIdx]] = [watchlistGroups[gIdx], watchlistGroups[gIdx + 1]];
-        await saveWatchlistGroups();
+        const next = [...orderedGroups];
+        [next[allIdx + 1], next[allIdx]] = [next[allIdx], next[allIdx + 1]];
+        await saveUnifiedGroupOrder(next);
       };
 
       const btnRenameGrp = document.createElement('button');
       btnRenameGrp.className = 'wl-mini-btn';
       btnRenameGrp.textContent = '✏️ 改族群名';
       btnRenameGrp.onclick = async () => {
-        const nextName = prompt('請輸入新的族群名稱：', grp.name);
+        const nextName = prompt('請輸入新的族群名稱：', wGrp.name);
         if (!nextName || !nextName.trim()) return;
-        grp.name = nextName.trim();
+        wGrp.name = nextName.trim();
         await saveWatchlistGroups();
       };
 
@@ -1193,12 +1256,17 @@ function initApp() {
       btnDelGrp.className = 'wl-mini-btn danger';
       btnDelGrp.textContent = '🗑️ 刪族群';
       btnDelGrp.onclick = async () => {
-        if (!confirm(`確定要刪除整個「${grp.name}」族群及其內部清單嗎？`)) return;
-        watchlistGroups.splice(gIdx, 1);
+        if (!confirm(`確定要刪除整個「${wGrp.name}」族群及其內部清單嗎？`)) return;
+        if (gIdx !== -1) watchlistGroups.splice(gIdx, 1);
+        unifiedGroupOrder = unifiedGroupOrder.filter(id => id !== wGrp.id);
+        saveLocalUnifiedOrder();
         if (watchlistGroups.length === 0) {
-          watchlistGroups.push({ id: 'grp_' + Date.now(), name: '預設自選', items: [] });
+          const fallbackGrp = { id: 'grp_' + Date.now(), name: '預設自選', items: [] };
+          watchlistGroups.push(fallbackGrp);
+          unifiedGroupOrder.push(fallbackGrp.id);
+          saveLocalUnifiedOrder();
         }
-        if (activeGroupId === grp.id) activeGroupId = getFallbackBuiltinGroupId();
+        if (activeGroupId === wGrp.id) activeGroupId = getFallbackBuiltinGroupId();
         pendingInsertAfterIndex = null;
         await saveWatchlistGroups();
       };
@@ -1210,14 +1278,14 @@ function initApp() {
       const itemsWrap = document.createElement('div');
       itemsWrap.className = 'wl-items';
 
-      if (!grp.items || grp.items.length === 0) {
+      if (!wGrp.items || wGrp.items.length === 0) {
         const empty = document.createElement('div');
         empty.className = 'wl-empty-tip';
         empty.textContent = '此族群目前尚無股票，可從上方輸入代號查詢後加入，或由其他族群移動過來。';
         itemsWrap.appendChild(empty);
       } else {
-        grp.items.forEach((it, iIdx) => {
-          const isAnchor = wlTargetGroupSelect.value === grp.id && pendingInsertAfterIndex === iIdx;
+        wGrp.items.forEach((it, iIdx) => {
+          const isAnchor = wlTargetGroupSelect.value === wGrp.id && pendingInsertAfterIndex === iIdx;
           const row = document.createElement('div');
           row.className = 'wl-item-row';
           if (isAnchor) {
@@ -1233,7 +1301,7 @@ function initApp() {
           badge.textContent = `${iIdx + 1}. ${it.symbol}`;
           badge.title = '點擊立即切換看盤到此標的';
           badge.onclick = () => {
-            activeGroupId = grp.id;
+            activeGroupId = wGrp.id;
             renderGroupSwitcherBar();
             watchlistBackdrop.classList.remove('open');
             switchSymbol(it.symbol);
@@ -1268,7 +1336,7 @@ function initApp() {
             btnInsertBelow.style.borderColor = '#ffeb3b';
             btnInsertBelow.style.color = '#ffeb3b';
           }
-          btnInsertBelow.onclick = () => startInsertAfterStock(grp.id, iIdx);
+          btnInsertBelow.onclick = () => startInsertAfterStock(wGrp.id, iIdx);
 
           const btnUp = document.createElement('button');
           btnUp.className = 'wl-mini-btn';
@@ -1276,8 +1344,8 @@ function initApp() {
           btnUp.title = '上移';
           btnUp.disabled = iIdx === 0;
           btnUp.onclick = async () => {
-            [grp.items[iIdx - 1], grp.items[iIdx]] = [grp.items[iIdx], grp.items[iIdx - 1]];
-            if (wlTargetGroupSelect.value === grp.id && pendingInsertAfterIndex !== null) {
+            [wGrp.items[iIdx - 1], wGrp.items[iIdx]] = [wGrp.items[iIdx], wGrp.items[iIdx - 1]];
+            if (wlTargetGroupSelect.value === wGrp.id && pendingInsertAfterIndex !== null) {
               if (pendingInsertAfterIndex === iIdx) pendingInsertAfterIndex = iIdx - 1;
               else if (pendingInsertAfterIndex === iIdx - 1) pendingInsertAfterIndex = iIdx;
             }
@@ -1288,10 +1356,10 @@ function initApp() {
           btnDown.className = 'wl-mini-btn';
           btnDown.textContent = '↓';
           btnDown.title = '下移';
-          btnDown.disabled = iIdx === grp.items.length - 1;
+          btnDown.disabled = iIdx === wGrp.items.length - 1;
           btnDown.onclick = async () => {
-            [grp.items[iIdx + 1], grp.items[iIdx]] = [grp.items[iIdx], grp.items[iIdx + 1]];
-            if (wlTargetGroupSelect.value === grp.id && pendingInsertAfterIndex !== null) {
+            [wGrp.items[iIdx + 1], wGrp.items[iIdx]] = [wGrp.items[iIdx], wGrp.items[iIdx + 1]];
+            if (wlTargetGroupSelect.value === wGrp.id && pendingInsertAfterIndex !== null) {
               if (pendingInsertAfterIndex === iIdx) pendingInsertAfterIndex = iIdx + 1;
               else if (pendingInsertAfterIndex === iIdx + 1) pendingInsertAfterIndex = iIdx;
             }
@@ -1321,13 +1389,13 @@ function initApp() {
               const opt = document.createElement('option');
               opt.value = targetG.id;
               opt.textContent = `移至: ${targetG.name}`;
-              if (targetG.id === grp.id) opt.selected = true;
+              if (targetG.id === wGrp.id) opt.selected = true;
               moveSelect.appendChild(opt);
             });
             moveSelect.onchange = async () => {
               const dest = watchlistGroups.find(g => g.id === moveSelect.value);
-              if (!dest || dest.id === grp.id) return;
-              const [moved] = grp.items.splice(iIdx, 1);
+              if (!dest || dest.id === wGrp.id) return;
+              const [moved] = wGrp.items.splice(iIdx, 1);
               dest.items.push(moved);
               pendingInsertAfterIndex = null;
               await saveWatchlistGroups();
@@ -1339,8 +1407,8 @@ function initApp() {
           btnDel.className = 'wl-mini-btn danger';
           btnDel.textContent = '移除';
           btnDel.onclick = async () => {
-            grp.items.splice(iIdx, 1);
-            if (wlTargetGroupSelect.value === grp.id && pendingInsertAfterIndex !== null) {
+            wGrp.items.splice(iIdx, 1);
+            if (wlTargetGroupSelect.value === wGrp.id && pendingInsertAfterIndex !== null) {
               if (pendingInsertAfterIndex === iIdx) pendingInsertAfterIndex = null;
               else if (pendingInsertAfterIndex > iIdx) pendingInsertAfterIndex -= 1;
             }
@@ -1387,7 +1455,7 @@ function initApp() {
   } catch (e) {
     watchlistGroups = cloneDefaultWatchlist();
   }
-  builtinGroupOrder = loadLocalBuiltinOrder();
+  unifiedGroupOrder = loadLocalUnifiedOrder();
   buildBuiltinMarketGroups();
   favMap = getFlatFavMap();
   renderWatchlistDropdown();
@@ -1628,6 +1696,10 @@ function initApp() {
     return shape?.type === 'box' && shape.showMidLine !== false;
   }
 
+  function hasBoxMidPrice(shape) {
+    return shape?.type === 'box' && shape.showMidPrice !== false;
+  }
+
   function getBoxMidLineColor(shape) {
     if (shape?.midLineColor) return shape.midLineColor;
     const base = String(shape?.color || '#2962ff').toLowerCase();
@@ -1635,7 +1707,11 @@ function initApp() {
   }
 
   function getBoxMidGeometry(shape) {
-    if (!hasBoxMidLine(shape)) return null;
+    if (shape?.type !== 'box') return null;
+    const showLine = hasBoxMidLine(shape);
+    const showPrice = hasBoxMidPrice(shape);
+    if (!showLine && !showPrice) return null;
+
     const p1 = pointToPixel(shape.p1);
     const p2 = pointToPixel(shape.p2);
     if (!p1 || !p2) return null;
@@ -1660,7 +1736,7 @@ function initApp() {
     const displayPrice = shape.midPricePos?.price != null
       ? Number(Number(shape.midPricePos.price).toFixed(2))
       : midPrice;
-    const labelText = displayPrice != null ? `${displayPrice}` : '';
+    const labelText = (showPrice && displayPrice != null) ? `${displayPrice}` : '';
 
     drawCtx.save();
     drawCtx.font = isMobile() ? 'bold 10px sans-serif' : 'bold 11px sans-serif';
@@ -1676,6 +1752,8 @@ function initApp() {
       midY,
       midPrice,
       displayPrice,
+      showLine,
+      showPrice,
       labelText,
       labelRect: labelText ? {
         x: labelX - w / 2,
@@ -2770,7 +2848,7 @@ function initApp() {
           }
         }
       }
-      if (s.type === 'box' && hasBoxMidLine(s)) {
+      if (s.type === 'box' && hasBoxMidPrice(s)) {
         const geo = getBoxMidGeometry(s);
         const lr = geo?.labelRect;
         if (lr && mx >= lr.x - 4 && mx <= lr.x + lr.w + 4 && my >= lr.y - 4 && my <= lr.y + lr.h + 4) {
@@ -2808,6 +2886,12 @@ function initApp() {
 
     for (let i = cloudShapes.length - 1; i >= 0; i--) {
       const s = cloudShapes[i];
+      if (s.type === 'box' && hasBoxMidLine(s)) {
+        const geo = getBoxMidGeometry(s);
+        if (geo && Math.abs(my - geo.midY) <= lineTol && mx >= geo.left && mx <= geo.right) {
+          return { target: { kind: 'shape', index: i, subPart: 'midLine' }, mode: 'midLine' };
+        }
+      }
       if (s.type === 'rect') {
         const items = getRectRatioItems(s);
         for (let k = items.length - 1; k >= 0; k--) {
@@ -3058,6 +3142,7 @@ function initApp() {
     if (shape.type === 'vline') return;
     const isShapeHighlighted = Boolean(highlightState.shape);
     const isMidPriceHighlighted = Boolean(highlightState.midPrice);
+    const isMidLineHighlighted = Boolean(highlightState.midLine);
     const hlSubParts = highlightState.subParts || new Set();
     const hlRatioLineSet = highlightState.ratioLines || new Set();
     const hlRatioLabelSet = highlightState.ratioLabels || new Set();
@@ -3211,20 +3296,26 @@ function initApp() {
           }
         });
 
-        if (hasBoxMidLine(shape)) {
+        const geo = getBoxMidGeometry(shape);
+        if (geo) {
           const midColor = getBoxMidLineColor(shape);
-          drawCtx.save();
-          drawCtx.beginPath();
-          drawCtx.setLineDash([]);
-          drawCtx.strokeStyle = midColor;
-          drawCtx.lineWidth = (isShapeHighlighted || isMidPriceHighlighted) ? Math.min(7, Math.max(2, baseWidth)) : Math.max(1.5, baseWidth - 0.5);
-          drawCtx.moveTo(left, midY);
-          drawCtx.lineTo(right, midY);
-          drawCtx.stroke();
-          drawCtx.restore();
+          if (geo.showLine) {
+            drawCtx.save();
+            drawCtx.beginPath();
+            drawCtx.setLineDash([]);
+            drawCtx.strokeStyle = midColor;
+            drawCtx.lineWidth = (isShapeHighlighted || isMidLineHighlighted) ? Math.min(7, Math.max(2.2, baseWidth + 0.5)) : Math.max(1.5, baseWidth - 0.5);
+            if (isMidLineHighlighted) {
+              drawCtx.shadowColor = midColor;
+              drawCtx.shadowBlur = 6;
+            }
+            drawCtx.moveTo(left, midY);
+            drawCtx.lineTo(right, midY);
+            drawCtx.stroke();
+            drawCtx.restore();
+          }
 
-          const geo = getBoxMidGeometry(shape);
-          if (geo?.labelRect && geo.labelText) {
+          if (geo.showPrice && geo.labelRect && geo.labelText) {
             drawTag(
               geo.labelText,
               geo.labelRect.centerX,
@@ -3469,6 +3560,10 @@ function initApp() {
         (selMatch && selectedTarget.subPart === 'midPrice') ||
         (hovMatch && hoveredTarget.subPart === 'midPrice')
       );
+      const isMidLineHl = Boolean(
+        (selMatch && selectedTarget.subPart === 'midLine') ||
+        (hovMatch && hoveredTarget.subPart === 'midLine')
+      );
 
       const subParts = new Set();
       if (selMatch && selectedTarget.subPart) subParts.add(selectedTarget.subPart);
@@ -3489,7 +3584,7 @@ function initApp() {
         ratioLabels.add(hoveredTarget.ratioIdx);
       }
 
-      drawSingleShape(s, false, { shape: isShapeHl, midPrice: isMidPriceHl, subParts, ratioLines, ratioLabels });
+      drawSingleShape(s, false, { shape: isShapeHl, midPrice: isMidPriceHl, midLine: isMidLineHl, subParts, ratioLines, ratioLabels });
     });
 
     if (isDrawMode && pendingPoint && hoverPoint) {
@@ -3581,7 +3676,7 @@ function initApp() {
       cloudLines[target.index] = { ...origItem, price: newPrice };
       syncPriceLinesStyle();
     } else if (target.kind === 'shape') {
-      if (mode === 'ratioLine') return;
+      if (mode === 'ratioLine' || mode === 'midLine') return;
 
       const s = JSON.parse(JSON.stringify(origItem));
       if (mode === 'ratioLabel') {
@@ -3682,7 +3777,7 @@ function initApp() {
 
     desktopVerticalPanState = null;
     setSelectedTarget(hit.target);
-    if (hit.mode === 'ratioLine') {
+    if (hit.mode === 'ratioLine' || hit.mode === 'midLine') {
       e.preventDefault();
       return;
     }
@@ -3775,7 +3870,7 @@ function initApp() {
     mobileVerticalPanState = null;
     setSelectedTarget(hit.target);
 
-    if (hit.mode === 'ratioLine') {
+    if (hit.mode === 'ratioLine' || hit.mode === 'midLine') {
       e.preventDefault();
       return;
     }
@@ -3935,9 +4030,25 @@ function initApp() {
     if (target.kind === 'shape' && target.subPart === 'midPrice') {
       cloudShapes = cloudShapes.map((s, i) => {
         if (i !== target.index) return s;
-        const copy = { ...s, interval: currentInterval, showMidLine: false };
+        const copy = { ...s, interval: currentInterval, showMidPrice: false };
         delete copy.midPricePos;
         return copy;
+      });
+      selectedTarget = null;
+      hoveredTarget = null;
+      mobileArmedTarget = null;
+      deleteSelectedBtn.disabled = true;
+      renderDrawings();
+      renderDrawingsList();
+      updateStatusText();
+      await persistCurrentDrawingsAndLabels();
+      return;
+    }
+
+    if (target.kind === 'shape' && target.subPart === 'midLine') {
+      cloudShapes = cloudShapes.map((s, i) => {
+        if (i !== target.index) return s;
+        return { ...s, interval: currentInterval, showMidLine: false };
       });
       selectedTarget = null;
       hoveredTarget = null;
@@ -3978,8 +4089,25 @@ function initApp() {
 
   async function restoreAllRectRatios(shapeIndex) {
     const s = cloudShapes[shapeIndex];
-    if (!s || s.type !== 'rect') return;
+    if (!s) return;
     pushUndoSnapshot();
+    if (s.type === 'box') {
+      cloudShapes = cloudShapes.map((item, i) => {
+        if (i !== shapeIndex) return item;
+        const copy = JSON.parse(JSON.stringify(item));
+        copy.interval = currentInterval;
+        copy.showMidLine = true;
+        copy.showMidPrice = true;
+        delete copy.midPricePos;
+        return copy;
+      });
+      renderDrawings();
+      renderDrawingsList();
+      updateStatusText();
+      await persistCurrentDrawingsAndLabels();
+      return;
+    }
+    if (s.type !== 'rect') return;
     cloudShapes = cloudShapes.map((item, i) => {
       if (i !== shapeIndex) return item;
       const copy = JSON.parse(JSON.stringify(item));
@@ -3995,6 +4123,7 @@ function initApp() {
     });
     renderDrawings();
     renderDrawingsList();
+    updateStatusText();
     await persistCurrentDrawingsAndLabels();
   }
 
@@ -4003,7 +4132,7 @@ function initApp() {
     trend: '兩點切線',
     ray: '兩點雙向延長切線',
     ellipse: '橢圓形',
-    box: '純四方形',
+    box: '四方形(1/2價)',
     rect: '四方形(倍數)',
     measure: '起終點量測',
     textBox: '註記框'
@@ -4038,7 +4167,11 @@ function initApp() {
     }
     if (item.type === 'box' && subPart === 'midPrice') {
       const geo = getBoxMidGeometry(item);
-      return `純四方形 1/2 價格 @ ${geo?.displayPrice ?? '--'}`;
+      return `└ 1/2 價格 @ ${geo?.displayPrice ?? '--'}`;
+    }
+    if (item.type === 'box' && subPart === 'midLine') {
+      const geo = getBoxMidGeometry(item);
+      return `└ 1/2 線 @ ${geo?.midPrice ?? '--'}`;
     }
     if (item.type === 'vline') {
       const tStr = item.p1?.time ? formatMmDd(item.p1.time) : `idx:${Math.round(item.p1?.logical || 0)}`;
@@ -4083,8 +4216,13 @@ function initApp() {
       if (item.type === 'measure' && !item.labelHidden) {
         items.push({ kind: 'shape', markerKey: null, index, subPart: 'measureLabel', ratioIdx: null, item });
       }
-      if (item.type === 'box' && hasBoxMidLine(item)) {
-        items.push({ kind: 'shape', markerKey: null, index, subPart: 'midPrice', ratioIdx: null, item });
+      if (item.type === 'box') {
+        if (hasBoxMidPrice(item)) {
+          items.push({ kind: 'shape', markerKey: null, index, subPart: 'midPrice', ratioIdx: null, item });
+        }
+        if (hasBoxMidLine(item)) {
+          items.push({ kind: 'shape', markerKey: null, index, subPart: 'midLine', ratioIdx: null, item });
+        }
       }
       if (item.type === 'rect') {
         const ratios = Array.isArray(item.ratios) && item.ratios.length ? item.ratios : getRatios();
@@ -4119,7 +4257,7 @@ function initApp() {
       let color = item?.color || '#2962ff';
       if (kind === 'marker') {
         color = markerKey === 'low' ? COLOR_DOWN : (markerKey === 'high' ? COLOR_UP : '#ffeb3b');
-      } else if (subPart === 'midPrice') {
+      } else if (subPart === 'midPrice' || subPart === 'midLine') {
         color = getBoxMidLineColor(item);
       } else if ((subPart === 'ratioLine' || subPart === 'ratioLabel') && ratioIdx != null) {
         color = getRectRatioColor(item.color, ratioIdx);
@@ -4130,7 +4268,9 @@ function initApp() {
       const rIdxAttr = ratioIdx != null ? ` data-ratioidx="${ratioIdx}"` : '';
 
       let hasHiddenRatioPart = false;
-      if (!subPart && item?.type === 'rect') {
+      if (!subPart && item?.type === 'box') {
+        hasHiddenRatioPart = !hasBoxMidLine(item) || !hasBoxMidPrice(item);
+      } else if (!subPart && item?.type === 'rect') {
         const ratios = Array.isArray(item.ratios) && item.ratios.length ? item.ratios : getRatios();
         const cfgs = Array.isArray(item.ratioConfigs) ? item.ratioConfigs : [];
         hasHiddenRatioPart = ratios.some((_, rIdx) => cfgs[rIdx]?.showLine === false || cfgs[rIdx]?.showLabel === false);
@@ -4227,7 +4367,8 @@ function initApp() {
 
     const lineDelSet = new Set(checked.filter(c => c.dataset.kind === 'line').map(c => Number(c.dataset.index)));
     const shapeDelSet = new Set(checked.filter(c => c.dataset.kind === 'shape' && !c.dataset.subpart).map(c => Number(c.dataset.index)));
-    const midDelSet = new Set(checked.filter(c => c.dataset.kind === 'shape' && c.dataset.subpart === 'midPrice').map(c => Number(c.dataset.index)));
+    const midPriceDelSet = new Set(checked.filter(c => c.dataset.kind === 'shape' && c.dataset.subpart === 'midPrice').map(c => Number(c.dataset.index)));
+    const midLineDelSet = new Set(checked.filter(c => c.dataset.kind === 'shape' && c.dataset.subpart === 'midLine').map(c => Number(c.dataset.index)));
 
     const ratioLineDelMap = new Map();
     const ratioLabelDelMap = new Map();
@@ -4260,10 +4401,14 @@ function initApp() {
             if (propMap[sp]) copy[propMap[sp]] = true;
           });
         }
-        if (midDelSet.has(origIdx)) {
+        if (midPriceDelSet.has(origIdx)) {
+          copy.interval = currentInterval;
+          copy.showMidPrice = false;
+          delete copy.midPricePos;
+        }
+        if (midLineDelSet.has(origIdx)) {
           copy.interval = currentInterval;
           copy.showMidLine = false;
-          delete copy.midPricePos;
         }
         if (copy.type === 'rect' && (ratioLineDelMap.has(origIdx) || ratioLabelDelMap.has(origIdx))) {
           copy.interval = currentInterval;
@@ -4494,7 +4639,7 @@ function initApp() {
             hitInfo.mode === 'ratioLabel' ||
             String(hitInfo.mode).startsWith('marker_')
           ) chartContainer.style.cursor = 'move';
-          else if (hitInfo.mode === 'ratioLine') chartContainer.style.cursor = 'pointer';
+          else if (hitInfo.mode === 'ratioLine' || hitInfo.mode === 'midLine') chartContainer.style.cursor = 'pointer';
           else if (hitInfo.mode === 'p1' || hitInfo.mode === 'p2') chartContainer.style.cursor = 'nwse-resize';
           else if (hitInfo.mode === 'top' || hitInfo.mode === 'bottom') chartContainer.style.cursor = 'ns-resize';
           else if (hitInfo.mode === 'left' || hitInfo.mode === 'right') chartContainer.style.cursor = 'ew-resize';
@@ -4579,10 +4724,10 @@ function initApp() {
     syncingCross = false;
   });
 
-  db.collection('user_settings').doc('builtin_group_order_v1').onSnapshot(doc => {
+  db.collection('user_settings').doc('unified_group_order_v1').onSnapshot(doc => {
     if (doc.exists && Array.isArray(doc.data().order) && doc.data().order.length > 0) {
-      builtinGroupOrder = doc.data().order;
-      applyBuiltinGroupOrder();
+      unifiedGroupOrder = doc.data().order;
+      syncGroupArraysFromUnifiedList(getOrderedAllGroups());
       renderGroupSwitcherBar();
       if (watchlistBackdrop?.classList.contains('open')) {
         renderWatchlistManagerModal();
@@ -4593,6 +4738,9 @@ function initApp() {
   db.collection('user_settings').doc('watchlist_groups_v1').onSnapshot(async doc => {
     if (doc.exists && Array.isArray(doc.data().groups) && doc.data().groups.length > 0) {
       watchlistGroups = doc.data().groups;
+      if (unifiedGroupOrder.length) {
+        syncGroupArraysFromUnifiedList(getOrderedAllGroups());
+      }
       favMap = getFlatFavMap();
       saveLocalWatchlist();
       renderWatchlistDropdown();
@@ -4800,6 +4948,7 @@ function initApp() {
     };
     if (newType === 'box') {
       nextShape.showMidLine = true;
+      nextShape.showMidPrice = true;
     }
     if (newType === 'rect' && !Array.isArray(nextShape.ratios)) {
       const ratios = getRatios();
@@ -5069,6 +5218,7 @@ function initApp() {
       };
       if (tool === 'box') {
         shape.showMidLine = true;
+        shape.showMidPrice = true;
       }
       if (tool === 'rect') {
         const ratios = getRatios();
@@ -5196,7 +5346,9 @@ function initApp() {
     wlAddGroupBtn.onclick = async () => {
       const name = wlNewGroupInput.value.trim();
       if (!name) return;
-      watchlistGroups.push({ id: 'grp_' + Date.now(), name, items: [] });
+      const newGrp = { id: 'grp_' + Date.now(), name, items: [] };
+      watchlistGroups.push(newGrp);
+      unifiedGroupOrder.push(newGrp.id);
       wlNewGroupInput.value = '';
       await saveWatchlistGroups();
     };
