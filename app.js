@@ -51,36 +51,13 @@ function initApp() {
   const subLegend = document.getElementById('sub-legend');
 
   if (ohlcLegend) {
-    Object.assign(ohlcLegend.style, {
-      position: 'relative',
-      display: 'inline-block',
-      background: '#131722',
-      padding: '4px 8px',
-      borderRadius: '5px',
-      zIndex: '25',
-      lineHeight: '1.45',
-      maxWidth: 'calc(100% - 76px)'
-    });
+    ohlcLegend.style.background = '#131722';
   }
   if (volLegend) {
-    Object.assign(volLegend.style, {
-      position: 'relative',
-      display: 'inline-block',
-      background: '#131722',
-      padding: '2px 7px',
-      borderRadius: '4px',
-      zIndex: '25'
-    });
+    volLegend.style.background = '#131722';
   }
   if (subLegend) {
-    Object.assign(subLegend.style, {
-      position: 'relative',
-      display: 'inline-block',
-      background: '#131722',
-      padding: '2px 7px',
-      borderRadius: '4px',
-      zIndex: '25'
-    });
+    subLegend.style.background = '#131722';
   }
 
   const symbolSelect = document.getElementById('symbol-select');
@@ -2447,7 +2424,7 @@ function initApp() {
     const h = isMovableBadge ? 17 : 15;
     const w = ctx.measureText(text).width + padX * 2;
     const drawX = align === 'right' ? x - w : (align === 'center' ? x - w / 2 : x);
-    const fillAlpha = bgAlpha !== null ? bgAlpha : (isMovableBadge ? 0.96 : 0.9);
+    const fillAlpha = bgAlpha !== null ? bgAlpha : 1;
     ctx.fillStyle = `rgba(24, 30, 46, ${fillAlpha})`;
     ctx.fillRect(drawX, y - h / 2, w, h);
     ctx.strokeStyle = color;
@@ -2517,7 +2494,7 @@ function initApp() {
 
       const resolvedTime = shape.p1?.time ?? logicalToTime(shape.p1?.logical);
       const dateText = resolvedTime ? formatMmDd(resolvedTime) : `idx:${Math.round(shape.p1?.logical ?? 0)}`;
-      const rect = drawTag(dateText, p1.x, dateLabelCenterY, color, 'center', true, isHighlighted, vlineOverlayCtx, isHighlighted ? 0.72 : 0.45);
+      const rect = drawTag(dateText, p1.x, dateLabelCenterY, color, 'center', true, isHighlighted, vlineOverlayCtx, 1);
       if (!isPreview && shapeIndex != null) {
         lastRenderedVlineDateRects.push({ ...rect, y: rect.y - mainOffsetY, centerY: rect.centerY - mainOffsetY, shapeIndex });
       }
@@ -2674,7 +2651,7 @@ function initApp() {
       if (p1 && p2) {
         const left = Math.min(p1.x, p2.x), right = Math.max(p1.x, p2.x), top = Math.min(p1.y, p2.y), bottom = Math.max(p1.y, p2.y);
         const boxW = Math.max(24, right - left), boxH = Math.max(20, bottom - top);
-        drawCtx.fillStyle = isPreview ? 'rgba(19, 23, 34, 0.72)' : 'rgba(19, 23, 34, 0.88)';
+        drawCtx.fillStyle = '#131722';
         drawCtx.fillRect(left, top, boxW, boxH);
         drawCtx.strokeRect(left, top, boxW, boxH);
         drawCtx.setLineDash([]); drawCtx.shadowBlur = 0;
