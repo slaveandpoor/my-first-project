@@ -2808,14 +2808,15 @@ function initApp() {
     return a && b && a.kind === b.kind && a.kind !== 'marker' && a.index === b.index;
   }
 
-  function drawTag(text, x, y, color, align = 'left', isMovableBadge = false, isHighlighted = false, ctx = drawCtx) {
+  function drawTag(text, x, y, color, align = 'left', isMovableBadge = false, isHighlighted = false, ctx = drawCtx, bgAlpha = null) {
     ctx.save();
     ctx.font = isMobile() ? 'bold 10px sans-serif' : 'bold 11px sans-serif';
     const padX = isMovableBadge ? 6 : 5;
     const h = isMovableBadge ? 17 : 15;
     const w = ctx.measureText(text).width + padX * 2;
     const drawX = align === 'right' ? x - w : (align === 'center' ? x - w / 2 : x);
-    ctx.fillStyle = isMovableBadge ? 'rgba(24, 30, 46, 0.96)' : 'rgba(19, 23, 34, 0.9)';
+    const fillAlpha = bgAlpha !== null ? bgAlpha : (isMovableBadge ? 0.96 : 0.9);
+    ctx.fillStyle = `rgba(24, 30, 46, ${fillAlpha})`;
     ctx.fillRect(drawX, y - h / 2, w, h);
     ctx.strokeStyle = color;
     ctx.lineWidth = isHighlighted ? 1.8 : 1;
@@ -2874,13 +2875,13 @@ function initApp() {
       Math.min(totalH - 4, (bottomRect.bottom - wrapRect.top) - timeAxisH)
     );
 
-    // mm/dd 日期標籤下緣緊貼最底層副圖最下方線
+    // mm/dd 日期標籤往下微移（貼近最底層副圖最下方線並微幅超出 4px），且半透明顯示
     const tagH = 17;
-    const dateLabelCenterY = bottomPanePlotBottom - tagH / 2;
+    const dateLabelCenterY = bottomPanePlotBottom - tagH / 2 + 4;
 
     vlineOverlayCtx.save();
     vlineOverlayCtx.beginPath();
-    vlineOverlayCtx.rect(0, mainTopInWrap, plotW, Math.max(0, bottomPanePlotBottom - mainTopInWrap));
+    vlineOverlayCtx.rect(0, mainTopInWrap, plotW, Math.max(0, bottomPanePlotBottom + 6 - mainTopInWrap));
     vlineOverlayCtx.clip();
 
     const drawVlineItem = (shape, shapeIndex, isPreview, isHighlighted) => {
@@ -2905,7 +2906,7 @@ function initApp() {
 
       const resolvedTime = shape.p1?.time ?? logicalToTime(shape.p1?.logical);
       const dateText = resolvedTime ? formatMmDd(resolvedTime) : `idx:${Math.round(shape.p1?.logical ?? 0)}`;
-      const rect = drawTag(dateText, p1.x, dateLabelCenterY, color, 'center', true, isHighlighted, vlineOverlayCtx);
+      const rect = drawTag(dateText, p1.x, dateLabelCenterY, color, 'center', true, isHighlighted, vlineOverlayCtx, isHighlighted ? 0.72 : 0.45);
       if (!isPreview && shapeIndex != null) {
         lastRenderedVlineDateRects.push({
           ...rect,
@@ -3311,29 +3312,22 @@ function initApp() {
     const lastBar = lastCandles[lastIdx];
     const cx0 = ts.logicalToCoordinate(lastIdx);
     const cy0 = candleSeries.priceToCoordinate(lastBar.close);
-    if (cx0 !== null && cy0 !== null) {
+    if (cx0 !== null && cy0 !== null && !curCfg.hidden) {
       const clr = getCandleColor(lastBar);
-      drawCtx.beginPath();
-      drawCtx.arc(cx0, cy0, 4, 0, Math.PI * 2);
-      drawCtx.fillStyle = clr;
-      drawCtx.fill();
-
-      if (!curCfg.hidden) {
-        let tagX = cx0 + 7;
-        let tagY = Math.max(14, Math.min(plotH - 12, cy0));
-        let align = cx0 > plotW - 90 ? 'right' : 'left';
-        if (curCfg.pos) {
-          const customPx = pointToPixel(curCfg.pos);
-          if (customPx) {
-            tagX = customPx.x;
-            tagY = customPx.y;
-            align = 'center';
-          }
+      let tagX = cx0 + 7;
+      let tagY = Math.max(14, Math.min(plotH - 12, cy0));
+      let align = cx0 > plotW - 90 ? 'right' : 'left';
+      if (curCfg.pos) {
+        const customPx = pointToPixel(curCfg.pos);
+        if (customPx) {
+          tagX = customPx.x;
+          tagY = customPx.y;
+          align = 'center';
         }
-        const isSel = selectedTarget?.kind === 'marker' && selectedTarget.markerKey === 'current';
-        const isHov = hoveredTarget?.kind === 'marker' && hoveredTarget.markerKey === 'current';
-        lastRenderedMarkerRects.current = drawTag(`今 ${lastBar.close}`, tagX, tagY, clr, align, true, isSel || isHov);
       }
+      const isSel = selectedTarget?.kind === 'marker' && selectedTarget.markerKey === 'current';
+      const isHov = hoveredTarget?.kind === 'marker' && hoveredTarget.markerKey === 'current';
+      lastRenderedMarkerRects.current = drawTag(`今:${lastBar.close}`, tagX, tagY, clr, align, true, isSel || isHov);
     }
 
     drawCtx.restore();
