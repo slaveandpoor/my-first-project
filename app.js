@@ -1704,10 +1704,12 @@ function initApp() {
         // 桌機週線標準視角：2.5 年（約 130 週）
         const twoHalfYearsSec = Math.round(2.5 * 365.25 * 86400);
         showBars = estimateBarsForDuration(candles, twoHalfYearsSec, 130);
+      } else if (currentInterval === '1d') {
+        // 桌機日線標準視角：11 個月（約 335 天）
+        const elevenMonthsSec = Math.round(11 * 30.4375 * 86400);
+        showBars = estimateBarsForDuration(candles, elevenMonthsSec, 225);
       } else if (currentInterval === '1mo') {
         showBars = 120;
-      } else if (currentInterval === '1d') {
-        showBars = 150;
       }
     }
 
