@@ -81,6 +81,7 @@ function initApp() {
     chartsWrapper.appendChild(vlineOverlayCanvas);
   }
   const vlineOverlayCtx = vlineOverlayCanvas ? vlineOverlayCanvas.getContext('2d') : null;
+  // 儲存相對於 chartContainer 的命中框座標
   let lastRenderedVlineDateRects = [];
 
   // ===== 動態建立「群組快速切換列」（比照工具列：手機左右滑動；桌機項目多時顯示水平捲軸） =====
@@ -2850,6 +2851,7 @@ function initApp() {
     lastRenderedVlineDateRects = [];
     if (!vlineOverlayCanvas || !vlineOverlayCtx || !chartsWrapper) return;
     const wrapRect = chartsWrapper.getBoundingClientRect();
+    const mainRect = chartContainer.getBoundingClientRect();
     const totalW = wrapRect.width;
     const totalH = wrapRect.height;
     const plotW = Math.max(0, totalW - getPriceScaleWidth());
@@ -2857,17 +2859,28 @@ function initApp() {
     vlineOverlayCtx.clearRect(0, 0, totalW, totalH);
     if (!lastCandles.length || totalH <= 0) return;
 
-    // 找出最底層可見的圖表底部位置（用來放 mm/dd 日期標籤）
+    // 垂直切線起點：主圖頂部（不往上超出主圖）
+    const mainTopInWrap = Math.max(0, mainRect.top - wrapRect.top);
+    const mainOffsetY = mainRect.top - wrapRect.top;
+
+    // 垂直切線終點：最底層副圖「繪圖區最下方線」（不含最底下的 yyyy/mm/dd 時間刻度列）
     const hasSub = subIndicatorContainer.style.display !== 'none';
     const bottomChartEl = hasSub ? subIndicatorContainer : volumeContainer;
+    const bottomChartApi = hasSub ? subChart : volChart;
     const bottomRect = bottomChartEl.getBoundingClientRect();
-    const axisBandTop = Math.max(24, bottomRect.top - wrapRect.top);
-    const axisBandBottom = Math.min(totalH - 6, bottomRect.bottom - wrapRect.top);
-    const dateLabelY = Math.min(totalH - 11, Math.max(axisBandTop + 12, axisBandBottom - 12));
+    const timeAxisH = Math.max(20, Math.round(bottomChartApi.timeScale().height?.() || 26));
+    const bottomPanePlotBottom = Math.max(
+      mainTopInWrap + 20,
+      Math.min(totalH - 4, (bottomRect.bottom - wrapRect.top) - timeAxisH)
+    );
+
+    // mm/dd 日期標籤下緣緊貼最底層副圖最下方線
+    const tagH = 17;
+    const dateLabelCenterY = bottomPanePlotBottom - tagH / 2;
 
     vlineOverlayCtx.save();
     vlineOverlayCtx.beginPath();
-    vlineOverlayCtx.rect(0, 0, plotW, totalH);
+    vlineOverlayCtx.rect(0, mainTopInWrap, plotW, Math.max(0, bottomPanePlotBottom - mainTopInWrap));
     vlineOverlayCtx.clip();
 
     const drawVlineItem = (shape, shapeIndex, isPreview, isHighlighted) => {
@@ -2885,16 +2898,21 @@ function initApp() {
         vlineOverlayCtx.shadowBlur = 8;
       }
       vlineOverlayCtx.beginPath();
-      vlineOverlayCtx.moveTo(p1.x, 0);
-      vlineOverlayCtx.lineTo(p1.x, totalH);
+      vlineOverlayCtx.moveTo(p1.x, mainTopInWrap);
+      vlineOverlayCtx.lineTo(p1.x, bottomPanePlotBottom);
       vlineOverlayCtx.stroke();
       vlineOverlayCtx.restore();
 
       const resolvedTime = shape.p1?.time ?? logicalToTime(shape.p1?.logical);
       const dateText = resolvedTime ? formatMmDd(resolvedTime) : `idx:${Math.round(shape.p1?.logical ?? 0)}`;
-      const rect = drawTag(dateText, p1.x, dateLabelY, color, 'center', true, isHighlighted, vlineOverlayCtx);
+      const rect = drawTag(dateText, p1.x, dateLabelCenterY, color, 'center', true, isHighlighted, vlineOverlayCtx);
       if (!isPreview && shapeIndex != null) {
-        lastRenderedVlineDateRects.push({ ...rect, shapeIndex });
+        lastRenderedVlineDateRects.push({
+          ...rect,
+          y: rect.y - mainOffsetY,
+          centerY: rect.centerY - mainOffsetY,
+          shapeIndex
+        });
       }
     };
 
