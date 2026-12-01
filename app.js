@@ -65,6 +65,24 @@ function initApp() {
   const wlLookupHint = document.getElementById('wl-lookup-hint');
   const wlGroupsContainer = document.getElementById('watchlist-groups-container');
 
+  // ===== 動態建立跨主圖/成交量/最底層副圖的垂直切線與 mm/dd 日期標籤覆蓋層 =====
+  let vlineOverlayCanvas = document.getElementById('vline-sub-overlay');
+  if (!vlineOverlayCanvas && chartsWrapper) {
+    vlineOverlayCanvas = document.createElement('canvas');
+    vlineOverlayCanvas.id = 'vline-sub-overlay';
+    Object.assign(vlineOverlayCanvas.style, {
+      position: 'absolute',
+      inset: '0',
+      width: '100%',
+      height: '100%',
+      zIndex: '12',
+      pointerEvents: 'none'
+    });
+    chartsWrapper.appendChild(vlineOverlayCanvas);
+  }
+  const vlineOverlayCtx = vlineOverlayCanvas ? vlineOverlayCanvas.getContext('2d') : null;
+  let lastRenderedVlineDateRects = [];
+
   // ===== 動態建立「群組快速切換列」（比照工具列：手機左右滑動；桌機項目多時顯示水平捲軸） =====
   let groupSwitcherStyleEl = document.getElementById('group-switcher-style');
   if (!groupSwitcherStyleEl) {
@@ -199,6 +217,18 @@ function initApp() {
   const noteTextarea = document.getElementById('note-textarea');
   const noteCancelBtn = document.getElementById('note-cancel-btn');
   const noteConfirmBtn = document.getElementById('note-confirm-btn');
+
+  // 確保粗細選單支援 1px ~ 6px
+  if (lineWidthSelect) {
+    [1, 2, 3, 4, 5, 6].forEach(w => {
+      if (![...lineWidthSelect.options].some(o => Number(o.value) === w)) {
+        const opt = document.createElement('option');
+        opt.value = String(w);
+        opt.textContent = `${w}px`;
+        lineWidthSelect.appendChild(opt);
+      }
+    });
+  }
 
   // ===== 一鍵回標準位置與大小按鈕 + 工具列回復價格標籤按鈕 =====
   let resetViewBtn = document.getElementById('reset-view-btn');
@@ -351,13 +381,20 @@ function initApp() {
     return 'rgba(255, 255, 255, 0.85)';
   }
 
-  // ===== 日期格式化：yyyy/mm/dd =====
+  // ===== 日期格式化：yyyy/mm/dd 與 mm/dd =====
   function formatYmd(timestampSec) {
     const d = new Date(timestampSec * 1000);
     const yyyy = d.getFullYear();
     const mm = String(d.getMonth() + 1).padStart(2, '0');
     const dd = String(d.getDate()).padStart(2, '0');
     return `${yyyy}/${mm}/${dd}`;
+  }
+
+  function formatMmDd(timestampSec) {
+    const d = new Date(timestampSec * 1000);
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    return `${mm}/${dd}`;
   }
 
   function formatAxisTick(time) {
@@ -402,11 +439,11 @@ function initApp() {
   };
 
   function createSolidPriceLine(item, isHighlighted = false) {
-    const baseWidth = Number(item.lineWidth) || 2;
+    const baseWidth = Math.max(1, Math.min(6, Number(item.lineWidth) || 2));
     return candleSeries.createPriceLine({
       price: item.price,
       color: item.color || '#2962ff',
-      lineWidth: isHighlighted ? Math.min(4, baseWidth + 1.5) : Math.min(4, baseWidth),
+      lineWidth: isHighlighted ? Math.min(6, baseWidth + 1.5) : baseWidth,
       lineStyle: LightweightCharts.LineStyle.Solid,
       axisLabelVisible: true,
       title: isHighlighted ? '★已選取' : '雲端線'
@@ -939,7 +976,6 @@ function initApp() {
 
     wlGroupsContainer.innerHTML = '';
 
-    // 1. 固定渲染內建非自選群組（保留原始分類顯示）
     const builtinCard = document.createElement('div');
     builtinCard.className = 'wl-group-card';
     const bHead = document.createElement('div');
@@ -983,7 +1019,6 @@ function initApp() {
     builtinCard.appendChild(bItemsWrap);
     wlGroupsContainer.appendChild(builtinCard);
 
-    // 2. 渲染使用者自建/自選群組
     watchlistGroups.forEach((grp, gIdx) => {
       const card = document.createElement('div');
       card.className = 'wl-group-card';
@@ -1247,10 +1282,45 @@ function initApp() {
 
   function getActiveLineWidth() {
     const w = Number(lineWidthSelect?.value);
-    return (!Number.isNaN(w) && w >= 1 && w <= 10) ? w : 2;
+    return (!Number.isNaN(w) && w >= 1 && w <= 6) ? w : 2;
   }
 
-  // ===== 價格標籤幾何輔助（不含垂直切線日期標籤） =====
+  function syncToolbarWithTarget(target) {
+    if (!target) return;
+    if (target.kind === 'line') {
+      const l = cloudLines[target.index];
+      if (!l) return;
+      const w = Math.max(1, Math.min(6, Number(l.lineWidth) || 2));
+      if (lineWidthSelect) lineWidthSelect.value = String(w);
+      if (l.color) {
+        if (customColorInput) customColorInput.value = l.color;
+        if (colorSelect && [...colorSelect.options].some(o => o.value.toLowerCase() === String(l.color).toLowerCase())) {
+          colorSelect.value = [...colorSelect.options].find(o => o.value.toLowerCase() === String(l.color).toLowerCase()).value;
+        }
+      }
+      if (drawToolSelect && [...drawToolSelect.options].some(o => o.value === 'hline')) {
+        drawToolSelect.value = 'hline';
+      }
+    } else if (target.kind === 'shape') {
+      const s = cloudShapes[target.index];
+      if (!s) return;
+      const w = Math.max(1, Math.min(6, Number(s.lineWidth) || 2));
+      if (lineWidthSelect) lineWidthSelect.value = String(w);
+      if (s.color) {
+        if (customColorInput) customColorInput.value = s.color;
+        if (colorSelect && [...colorSelect.options].some(o => o.value.toLowerCase() === String(s.color).toLowerCase())) {
+          colorSelect.value = [...colorSelect.options].find(o => o.value.toLowerCase() === String(s.color).toLowerCase()).value;
+        }
+      }
+      if (s.type && drawToolSelect && [...drawToolSelect.options].some(o => o.value === s.type)) {
+        drawToolSelect.value = s.type;
+      }
+      if (s.type === 'rect' && Array.isArray(s.ratios)) {
+        rectRatiosInput.value = s.ratios.join(', ');
+      }
+    }
+  }
+
   function makeBoxRect(centerX, centerY, text, isBadge = false) {
     drawCtx.save();
     drawCtx.font = isMobile() ? 'bold 10px sans-serif' : 'bold 11px sans-serif';
@@ -1357,7 +1427,6 @@ function initApp() {
     return boxes;
   }
 
-  // ===== 四方形(倍數) 各倍率線與價格標籤幾何及顯示設定 =====
   const RECT_RATIO_PALETTE = ['#ffeb3b', '#00e5ff', '#ff9800', '#e040fb', '#69f0ae', '#ff5252'];
   function getRectRatioColor(boxColor, ratioIndex) {
     const normBox = String(boxColor || '#2962ff').trim().toLowerCase();
@@ -1434,7 +1503,6 @@ function initApp() {
     return result;
   }
 
-  // ===== 純四方形 1/2 中線與價格標籤輔助 =====
   function hasBoxMidLine(shape) {
     return shape?.type === 'box' && shape.showMidLine !== false;
   }
@@ -1697,15 +1765,12 @@ function initApp() {
 
     if (!isMobile()) {
       if (currentInterval === '60m') {
-        // 桌機 60 分線標準視角：6.5 個月（約 198 天）
         const sixHalfMonthsSec = Math.round(6.5 * 30.4375 * 86400);
         showBars = estimateBarsForDuration(candles, sixHalfMonthsSec, 320);
       } else if (currentInterval === '1wk') {
-        // 桌機週線標準視角：2.5 年（約 130 週）
         const twoHalfYearsSec = Math.round(2.5 * 365.25 * 86400);
         showBars = estimateBarsForDuration(candles, twoHalfYearsSec, 130);
       } else if (currentInterval === '1d') {
-        // 桌機日線標準視角：11 個月（約 335 天）
         const elevenMonthsSec = Math.round(11 * 30.4375 * 86400);
         showBars = estimateBarsForDuration(candles, elevenMonthsSec, 225);
       } else if (currentInterval === '1mo') {
@@ -1729,7 +1794,6 @@ function initApp() {
     }
   }
 
-  // ===== 視角放大縮小鍵（+ 放大看更細 / - 縮小看更廣） =====
   function zoomVisibleRange(factor) {
     const range = chart.timeScale().getVisibleLogicalRange();
     if (!range) return;
@@ -1765,7 +1829,6 @@ function initApp() {
     };
   }
 
-  // ===== 一鍵回標準位置與大小 =====
   function resetToStandardView() {
     customPaneHeights = null;
     mobileVerticalPanState = null;
@@ -1799,7 +1862,6 @@ function initApp() {
     restoreLabelsBtn.onclick = () => restoreAllPriceLabelsAndParts();
   }
 
-  // ===== 桌機主圖上下移動支援（手機照舊） =====
   chartContainer.addEventListener('mousedown', e => {
     if (isMobile() || e.button !== 0 || isDrawMode || dragState || isPaneResizing) return;
     if (e.target && e.target.closest('#main-zoom-controls, #drawings-panel')) return;
@@ -1849,7 +1911,6 @@ function initApp() {
     }
   });
 
-  // ===== 手機主圖上下平移支援 =====
   chartContainer.addEventListener('touchstart', e => {
     if (!isMobile() || isDrawMode || dragState || isPaneResizing) return;
     if (e.touches.length === 1) {
@@ -2145,7 +2206,6 @@ function initApp() {
     });
   });
 
-  // ===== 游標吸附開高低收輔助 =====
   function resolveSnappedPoint(point, time) {
     if (!point || !lastCandles.length) return null;
     const ts = chart.timeScale();
@@ -2498,6 +2558,18 @@ function initApp() {
       drawCanvas.height = h * dpr;
     }
     drawCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    if (vlineOverlayCanvas && vlineOverlayCtx && chartsWrapper) {
+      const wrapRect = chartsWrapper.getBoundingClientRect();
+      const vw = Math.max(1, Math.floor(wrapRect.width));
+      const vh = Math.max(1, Math.floor(wrapRect.height));
+      if (vlineOverlayCanvas.width !== vw * dpr || vlineOverlayCanvas.height !== vh * dpr) {
+        vlineOverlayCanvas.width = vw * dpr;
+        vlineOverlayCanvas.height = vh * dpr;
+      }
+      vlineOverlayCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
     renderDrawings();
   }
   new ResizeObserver(() => {
@@ -2554,6 +2626,13 @@ function initApp() {
     const lineTol = isMobile() ? 12 : 8;
     const plotW = chartContainer.clientWidth - getPriceScaleWidth();
     if (mx < 0 || mx > plotW) return null;
+
+    for (let k = lastRenderedVlineDateRects.length - 1; k >= 0; k--) {
+      const vr = lastRenderedVlineDateRects[k];
+      if (vr && mx >= vr.x - 4 && mx <= vr.x + vr.w + 4 && my >= vr.y - 4 && my <= vr.y + vr.h + 4) {
+        return { target: { kind: 'shape', index: vr.shapeIndex }, mode: 'move' };
+      }
+    }
 
     for (let i = cloudShapes.length - 1; i >= 0; i--) {
       const s = cloudShapes[i];
@@ -2728,22 +2807,22 @@ function initApp() {
     return a && b && a.kind === b.kind && a.kind !== 'marker' && a.index === b.index;
   }
 
-  function drawTag(text, x, y, color, align = 'left', isMovableBadge = false, isHighlighted = false) {
-    drawCtx.save();
-    drawCtx.font = isMobile() ? 'bold 10px sans-serif' : 'bold 11px sans-serif';
+  function drawTag(text, x, y, color, align = 'left', isMovableBadge = false, isHighlighted = false, ctx = drawCtx) {
+    ctx.save();
+    ctx.font = isMobile() ? 'bold 10px sans-serif' : 'bold 11px sans-serif';
     const padX = isMovableBadge ? 6 : 5;
     const h = isMovableBadge ? 17 : 15;
-    const w = drawCtx.measureText(text).width + padX * 2;
+    const w = ctx.measureText(text).width + padX * 2;
     const drawX = align === 'right' ? x - w : (align === 'center' ? x - w / 2 : x);
-    drawCtx.fillStyle = isMovableBadge ? 'rgba(24, 30, 46, 0.96)' : 'rgba(19, 23, 34, 0.9)';
-    drawCtx.fillRect(drawX, y - h / 2, w, h);
-    drawCtx.strokeStyle = color;
-    drawCtx.lineWidth = isHighlighted ? 1.8 : 1;
-    drawCtx.strokeRect(drawX, y - h / 2, w, h);
-    drawCtx.fillStyle = isMovableBadge ? '#ffffff' : color;
-    drawCtx.textBaseline = 'middle';
-    drawCtx.fillText(text, drawX + padX, y);
-    drawCtx.restore();
+    ctx.fillStyle = isMovableBadge ? 'rgba(24, 30, 46, 0.96)' : 'rgba(19, 23, 34, 0.9)';
+    ctx.fillRect(drawX, y - h / 2, w, h);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = isHighlighted ? 1.8 : 1;
+    ctx.strokeRect(drawX, y - h / 2, w, h);
+    ctx.fillStyle = isMovableBadge ? '#ffffff' : color;
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, drawX + padX, y);
+    ctx.restore();
     return {
       x: drawX,
       y: y - h / 2,
@@ -2767,14 +2846,86 @@ function initApp() {
     drawCtx.restore();
   }
 
+  function renderVerticalLinesOverlay() {
+    lastRenderedVlineDateRects = [];
+    if (!vlineOverlayCanvas || !vlineOverlayCtx || !chartsWrapper) return;
+    const wrapRect = chartsWrapper.getBoundingClientRect();
+    const totalW = wrapRect.width;
+    const totalH = wrapRect.height;
+    const plotW = Math.max(0, totalW - getPriceScaleWidth());
+
+    vlineOverlayCtx.clearRect(0, 0, totalW, totalH);
+    if (!lastCandles.length || totalH <= 0) return;
+
+    // 找出最底層可見的圖表底部位置（用來放 mm/dd 日期標籤）
+    const hasSub = subIndicatorContainer.style.display !== 'none';
+    const bottomChartEl = hasSub ? subIndicatorContainer : volumeContainer;
+    const bottomRect = bottomChartEl.getBoundingClientRect();
+    const axisBandTop = Math.max(24, bottomRect.top - wrapRect.top);
+    const axisBandBottom = Math.min(totalH - 6, bottomRect.bottom - wrapRect.top);
+    const dateLabelY = Math.min(totalH - 11, Math.max(axisBandTop + 12, axisBandBottom - 12));
+
+    vlineOverlayCtx.save();
+    vlineOverlayCtx.beginPath();
+    vlineOverlayCtx.rect(0, 0, plotW, totalH);
+    vlineOverlayCtx.clip();
+
+    const drawVlineItem = (shape, shapeIndex, isPreview, isHighlighted) => {
+      const p1 = pointToPixel(shape.p1);
+      if (!p1) return;
+      const color = shape.color || '#2962ff';
+      const baseWidth = Math.max(1, Math.min(6, Number(shape.lineWidth) || 2));
+
+      vlineOverlayCtx.save();
+      vlineOverlayCtx.strokeStyle = color;
+      vlineOverlayCtx.lineWidth = isHighlighted ? Math.min(7.5, baseWidth + 1.5) : baseWidth;
+      vlineOverlayCtx.setLineDash(isPreview ? [5, 4] : []);
+      if (isHighlighted) {
+        vlineOverlayCtx.shadowColor = color;
+        vlineOverlayCtx.shadowBlur = 8;
+      }
+      vlineOverlayCtx.beginPath();
+      vlineOverlayCtx.moveTo(p1.x, 0);
+      vlineOverlayCtx.lineTo(p1.x, totalH);
+      vlineOverlayCtx.stroke();
+      vlineOverlayCtx.restore();
+
+      const resolvedTime = shape.p1?.time ?? logicalToTime(shape.p1?.logical);
+      const dateText = resolvedTime ? formatMmDd(resolvedTime) : `idx:${Math.round(shape.p1?.logical ?? 0)}`;
+      const rect = drawTag(dateText, p1.x, dateLabelY, color, 'center', true, isHighlighted, vlineOverlayCtx);
+      if (!isPreview && shapeIndex != null) {
+        lastRenderedVlineDateRects.push({ ...rect, shapeIndex });
+      }
+    };
+
+    cloudShapes.forEach((s, idx) => {
+      if (s.type !== 'vline') return;
+      const selMatch = selectedTarget && selectedTarget.kind === 'shape' && selectedTarget.index === idx;
+      const hovMatch = hoveredTarget && hoveredTarget.kind === 'shape' && hoveredTarget.index === idx;
+      drawVlineItem(s, idx, false, Boolean(selMatch || hovMatch));
+    });
+
+    if (isDrawMode && pendingPoint && hoverPoint && drawToolSelect.value === 'vline') {
+      drawVlineItem({
+        type: 'vline',
+        p1: hoverPoint,
+        color: getActiveColor(),
+        lineWidth: getActiveLineWidth()
+      }, null, true, false);
+    }
+
+    vlineOverlayCtx.restore();
+  }
+
   function drawSingleShape(shape, isPreview = false, highlightState = {}) {
+    if (shape.type === 'vline') return;
     const isShapeHighlighted = Boolean(highlightState.shape);
     const isMidPriceHighlighted = Boolean(highlightState.midPrice);
     const hlSubParts = highlightState.subParts || new Set();
     const hlRatioLineSet = highlightState.ratioLines || new Set();
     const hlRatioLabelSet = highlightState.ratioLabels || new Set();
     const color = shape.color || '#2962ff';
-    const baseWidth = Number(shape.lineWidth) || 2;
+    const baseWidth = Math.max(1, Math.min(6, Number(shape.lineWidth) || 2));
     const w = chartContainer.clientWidth - getPriceScaleWidth();
     const h = chartContainer.clientHeight;
     drawCtx.save();
@@ -2783,27 +2934,14 @@ function initApp() {
     drawCtx.clip();
 
     drawCtx.strokeStyle = color;
-    drawCtx.lineWidth = isShapeHighlighted ? baseWidth + 1.5 : baseWidth;
+    drawCtx.lineWidth = isShapeHighlighted ? Math.min(7.5, baseWidth + 1.5) : baseWidth;
     if (isShapeHighlighted) {
       drawCtx.shadowColor = color;
       drawCtx.shadowBlur = 8;
     }
     drawCtx.setLineDash(isPreview ? [5, 4] : []);
 
-    if (shape.type === 'vline') {
-      const p1 = pointToPixel(shape.p1);
-      if (p1) {
-        drawCtx.beginPath();
-        drawCtx.moveTo(p1.x, 0);
-        drawCtx.lineTo(p1.x, h);
-        drawCtx.stroke();
-        drawCtx.setLineDash([]);
-        drawCtx.shadowBlur = 0;
-        const label = shape.p1.time ? fmtTime(shape.p1.time) : `idx:${Math.round(shape.p1.logical)}`;
-        drawTag(label, p1.x + 4, h - 18, color, 'left', false, isShapeHighlighted);
-        if (isShapeHighlighted) drawHandle({ x: p1.x, y: h / 2 }, color);
-      }
-    } else if (shape.type === 'trend' || shape.type === 'ray') {
+    if (shape.type === 'trend' || shape.type === 'ray') {
       const p1 = pointToPixel(shape.p1);
       const p2 = pointToPixel(shape.p2);
       if (p1 && p2) {
@@ -2942,7 +3080,7 @@ function initApp() {
           drawCtx.beginPath();
           drawCtx.setLineDash([]);
           drawCtx.strokeStyle = midColor;
-          drawCtx.lineWidth = (isShapeHighlighted || isMidPriceHighlighted) ? Math.max(2, baseWidth) : Math.max(1.5, baseWidth - 0.5);
+          drawCtx.lineWidth = (isShapeHighlighted || isMidPriceHighlighted) ? Math.min(7, Math.max(2, baseWidth)) : Math.max(1.5, baseWidth - 0.5);
           drawCtx.moveTo(left, midY);
           drawCtx.lineTo(right, midY);
           drawCtx.stroke();
@@ -3237,6 +3375,8 @@ function initApp() {
         }, true, {});
       }
     }
+
+    renderVerticalLinesOverlay();
   }
 
   function syncPriceLinesStyle() {
@@ -3245,11 +3385,11 @@ function initApp() {
       if (!item) return;
       const target = { kind: 'line', index: idx };
       const isHighlighted = isSameShapeOrLine(selectedTarget, target) || isSameShapeOrLine(hoveredTarget, target);
-      const baseWidth = Number(item.lineWidth) || 2;
+      const baseWidth = Math.max(1, Math.min(6, Number(item.lineWidth) || 2));
       pl.applyOptions({
         price: item.price,
         color: item.color || '#2962ff',
-        lineWidth: isHighlighted ? Math.min(4, baseWidth + 1.5) : Math.min(4, baseWidth),
+        lineWidth: isHighlighted ? Math.min(6, baseWidth + 1.5) : baseWidth,
         lineStyle: LightweightCharts.LineStyle.Solid,
         title: isHighlighted ? '★已選取' : '雲端線'
       });
@@ -3260,17 +3400,7 @@ function initApp() {
     selectedTarget = target;
     deleteSelectedBtn.disabled = !selectedTarget;
 
-    if (selectedTarget?.kind === 'line') {
-      const l = cloudLines[selectedTarget.index];
-      if (l?.lineWidth) lineWidthSelect.value = String(l.lineWidth);
-    } else if (selectedTarget?.kind === 'shape') {
-      const s = cloudShapes[selectedTarget.index];
-      if (s?.lineWidth) lineWidthSelect.value = String(s.lineWidth);
-      if (s?.type === 'rect' && Array.isArray(s.ratios)) {
-        rectRatiosInput.value = s.ratios.join(', ');
-      }
-    }
-
+    syncToolbarWithTarget(selectedTarget);
     syncPriceLinesStyle();
     renderDrawings();
     renderDrawingsList();
@@ -3781,7 +3911,7 @@ function initApp() {
       return `純四方形 1/2 價格 @ ${geo?.displayPrice ?? '--'}`;
     }
     if (item.type === 'vline') {
-      const tStr = item.p1?.time ? fmtTime(item.p1.time) : `idx:${Math.round(item.p1?.logical || 0)}`;
+      const tStr = item.p1?.time ? formatMmDd(item.p1.time) : `idx:${Math.round(item.p1?.logical || 0)}`;
       return `${name} (${tStr})`;
     }
     if (item.type === 'box') {
@@ -4413,6 +4543,7 @@ function initApp() {
         }
       }
       deleteSelectedBtn.disabled = !selectedTarget;
+      if (selectedTarget) syncToolbarWithTarget(selectedTarget);
 
       syncPriceLinesStyle();
       renderDrawings();
@@ -4486,6 +4617,9 @@ function initApp() {
     } else {
       cloudShapes = cloudShapes.map((s, i) => i === selectedTarget.index ? { ...s, interval: currentInterval, color: newColor } : s);
     }
+    syncPriceLinesStyle();
+    renderDrawings();
+    renderDrawingsList();
     await persistCurrentDrawingsAndLabels();
   }
 
@@ -4498,6 +4632,46 @@ function initApp() {
     } else {
       cloudShapes = cloudShapes.map((s, i) => i === selectedTarget.index ? { ...s, interval: currentInterval, lineWidth: newWidth } : s);
     }
+    syncPriceLinesStyle();
+    renderDrawings();
+    renderDrawingsList();
+    await persistCurrentDrawingsAndLabels();
+  }
+
+  async function applyShapeTypeChange(newType) {
+    renderDrawings();
+    if (!selectedTarget || selectedTarget.kind !== 'shape' || !newType) return;
+    const curShape = cloudShapes[selectedTarget.index];
+    if (!curShape || curShape.type === newType) return;
+
+    pushUndoSnapshot();
+    const basePt2 = curShape.p2 || {
+      logical: Number(((curShape.p1?.logical ?? 0) + 10).toFixed(3)),
+      time: logicalToTime((curShape.p1?.logical ?? 0) + 10),
+      price: curShape.p1?.price ?? 0
+    };
+    const nextShape = {
+      ...curShape,
+      interval: currentInterval,
+      type: newType,
+      p2: basePt2
+    };
+    if (newType === 'box') {
+      nextShape.showMidLine = true;
+    }
+    if (newType === 'rect' && !Array.isArray(nextShape.ratios)) {
+      const ratios = getRatios();
+      nextShape.ratios = ratios;
+      nextShape.ratioConfigs = ratios.map(() => ({ showLine: true, showLabel: true, labelPos: null }));
+    }
+    if (newType === 'textBox' && !nextShape.text) {
+      nextShape.text = '註記';
+    }
+
+    cloudShapes = cloudShapes.map((s, i) => i === selectedTarget.index ? nextShape : s);
+    renderDrawings();
+    renderDrawingsList();
+    updateStatusText();
     await persistCurrentDrawingsAndLabels();
   }
 
@@ -4560,7 +4734,11 @@ function initApp() {
     updateStatusText();
   };
 
-  drawToolSelect.onchange = () => {
+  drawToolSelect.onchange = async () => {
+    if (!isDrawMode && selectedTarget?.kind === 'shape') {
+      await applyShapeTypeChange(drawToolSelect.value);
+      return;
+    }
     pendingPoint = null;
     hoverPoint = null;
     renderDrawings();
