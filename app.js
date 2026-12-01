@@ -66,6 +66,10 @@ function initApp() {
   const wlGroupsContainer = document.getElementById('watchlist-groups-container');
 
   // ===== 動態建立跨主圖/成交量/最底層副圖的垂直切線與 mm/dd 日期標籤覆蓋層（上緣以主圖上緣為止） =====
+  if (chartsWrapper) {
+    chartsWrapper.style.position = 'relative';
+    chartsWrapper.style.overflow = 'hidden';
+  }
   let vlineOverlayCanvas = document.getElementById('vline-sub-overlay');
   if (!vlineOverlayCanvas && chartsWrapper) {
     vlineOverlayCanvas = document.createElement('canvas');
@@ -2838,7 +2842,7 @@ function initApp() {
 
   function renderVerticalLinesOverlay() {
     lastRenderedVlineDateRects = [];
-    if (!vlineOverlayCanvas || !vlineOverlayCtx || !chartsWrapper) return;
+    if (!vlineOverlayCanvas || !vlineOverlayCtx || !chartsWrapper || !chartContainer) return;
     const wrapRect = chartsWrapper.getBoundingClientRect();
     const mainRect = chartContainer.getBoundingClientRect();
     const totalW = wrapRect.width;
@@ -2848,9 +2852,10 @@ function initApp() {
     vlineOverlayCtx.clearRect(0, 0, totalW, totalH);
     if (!lastCandles.length || totalH <= 0) return;
 
-    // 垂直切線起點：主圖上緣為止，不往上延伸到工具列或群組切換列
-    const mainTopInWrap = Math.max(0, mainRect.top - wrapRect.top);
-    const mainOffsetY = mainRect.top - wrapRect.top;
+    // 垂直切線起點：嚴格以主圖上緣為界，不向上越過主圖上緣進入上方工具列或群組切換列
+    const rawMainTop = mainRect.top - wrapRect.top;
+    const mainTopInWrap = Math.max(0, Math.min(totalH - 20, rawMainTop));
+    const mainOffsetY = rawMainTop;
 
     // 垂直切線終點：最底層副圖「繪圖區最下方線」（不含最底下的 yyyy/mm/dd 時間刻度列）
     const hasSub = subIndicatorContainer.style.display !== 'none';
