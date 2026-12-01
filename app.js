@@ -971,7 +971,7 @@ function initApp() {
 
     statusBadge.style.color = '#90caf9';
     statusBadge.textContent = `⏱️ ${currentName} → ${TF_NAMES[nextTf] || nextTf}`;
-    switchSymbol(currentSymbol);
+    switchSymbol(currentSymbol, { preserveTimeRange: false });
   }
 
   function cycleWatchlistSymbol(delta) {
@@ -1448,6 +1448,7 @@ function initApp() {
   let mobileVerticalPanState = null;
   let desktopVerticalPanState = null;
   let mainScaleMargins = { top: 0.14, bottom: 0.08 };
+  let preservedTimeRange = null;
 
   try {
     const cached = JSON.parse(localStorage.getItem(WL_LOCAL_KEY) || 'null');
@@ -1950,8 +1951,72 @@ function initApp() {
     return spanBars > 0 ? Math.max(15, spanBars) : fallbackBars;
   }
 
+  function captureCurrentTimeRangeSnapshot() {
+    if (!lastCandles || !lastCandles.length) return null;
+    const logicalRange = chart.timeScale().getVisibleLogicalRange();
+    if (!logicalRange) return null;
+    const lastIdx = lastCandles.length - 1;
+    const clampedFromIdx = Math.max(0, Math.min(lastIdx, Math.round(logicalRange.from)));
+    const clampedToIdx = Math.max(0, Math.min(lastIdx, Math.round(logicalRange.to)));
+    return {
+      interval: currentInterval,
+      fromTime: lastCandles[clampedFromIdx].time,
+      toTime: lastCandles[clampedToIdx].time,
+      rightOffsetBars: Math.max(-lastIdx, logicalRange.to - lastIdx),
+      leftOffsetBars: logicalRange.from,
+      spanBars: Math.max(8, logicalRange.to - logicalRange.from)
+    };
+  }
+
+  function findClosestBarIndexByTime(candles, targetTime) {
+    if (!candles || !candles.length) return 0;
+    let lo = 0;
+    let hi = candles.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (candles[mid].time < targetTime) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo > 0 && Math.abs(candles[lo - 1].time - targetTime) <= Math.abs(candles[lo].time - targetTime)) {
+      return lo - 1;
+    }
+    return lo;
+  }
+
+  function applyLogicalRangeToAllCharts(range) {
+    chart.timeScale().setVisibleLogicalRange(range);
+    volChart.timeScale().setVisibleLogicalRange(range);
+    if (subIndicatorContainer.style.display !== 'none') {
+      subChart.timeScale().setVisibleLogicalRange(range);
+    }
+  }
+
+  function applyPreservedTimeRange(candles, snap) {
+    if (!candles || !candles.length || !snap) return false;
+    const total = candles.length;
+    const lastIdx = total - 1;
+    const fromIdx = findClosestBarIndexByTime(candles, snap.fromTime);
+    const toIdx = findClosestBarIndexByTime(candles, snap.toTime);
+
+    let from = snap.leftOffsetBars < 0 ? snap.leftOffsetBars : fromIdx;
+    let to = snap.rightOffsetBars > 0 ? lastIdx + snap.rightOffsetBars : toIdx;
+
+    if (to - from < 8) {
+      const span = Math.max(8, snap.spanBars || 30);
+      to = snap.rightOffsetBars > 0 ? lastIdx + snap.rightOffsetBars : Math.max(toIdx, fromIdx + span);
+      from = to - span;
+    }
+
+    applyLogicalRangeToAllCharts({ from, to });
+    return true;
+  }
+
   function applyDefaultVisibleRange(candles) {
     if (!candles || !candles.length) return;
+    if (preservedTimeRange && preservedTimeRange.interval === currentInterval) {
+      if (applyPreservedTimeRange(candles, preservedTimeRange)) return;
+    }
+
     const total = candles.length;
     const mobileDefaultBarsMap = {
       '1mo': 120,
@@ -1978,12 +2043,7 @@ function initApp() {
     }
 
     if (total > showBars) {
-      const range = { from: total - showBars, to: total + 2 };
-      chart.timeScale().setVisibleLogicalRange(range);
-      volChart.timeScale().setVisibleLogicalRange(range);
-      if (subIndicatorContainer.style.display !== 'none') {
-        subChart.timeScale().setVisibleLogicalRange(range);
-      }
+      applyLogicalRangeToAllCharts({ from: total - showBars, to: total + 2 });
     } else {
       chart.timeScale().fitContent();
       volChart.timeScale().fitContent();
@@ -2029,6 +2089,7 @@ function initApp() {
   }
 
   function resetToStandardView() {
+    preservedTimeRange = null;
     customPaneHeights = null;
     mobileVerticalPanState = null;
     desktopVerticalPanState = null;
@@ -4881,9 +4942,16 @@ function initApp() {
     }
   }
 
-  function switchSymbol(s) {
+  function switchSymbol(s, options = {}) {
     const clean = s.trim().toUpperCase();
     if (!clean) return;
+    const { preserveTimeRange = true } = options;
+    if (preserveTimeRange && lastCandles.length) {
+      const snap = captureCurrentTimeRangeSnapshot();
+      if (snap) preservedTimeRange = snap;
+    } else if (!preserveTimeRange) {
+      preservedTimeRange = null;
+    }
     if (liveTimer) clearInterval(liveTimer);
     isDrawMode = false;
     pendingPoint = null;
@@ -5404,9 +5472,9 @@ function initApp() {
   };
   intervalSelect.onchange = e => {
     currentInterval = e.target.value;
-    switchSymbol(currentSymbol);
+    switchSymbol(currentSymbol, { preserveTimeRange: false });
   };
   searchBtn.onclick = () => switchSymbol(customInput.value);
   customInput.onkeydown = e => { if (e.key === 'Enter') switchSymbol(customInput.value); };
-  switchSymbol(currentSymbol);
+  switchSymbol(currentSymbol, { preserveTimeRange: false });
 }
