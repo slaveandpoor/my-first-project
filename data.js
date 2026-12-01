@@ -12,7 +12,7 @@ window.MarketAPI = {
 
       if (intv === '1wk') {
         const d = new Date(t * 1000);
-        const utcDay = d.getUTCDay(); // 0=Sun, 1=Mon...
+        const utcDay = d.getUTCDay();
         const diffToMon = utcDay === 0 ? -6 : 1 - utcDay;
         const mon = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + diffToMon, 0, 0, 0));
         t = Math.floor(mon.getTime() / 1000);
@@ -42,11 +42,24 @@ window.MarketAPI = {
 
   isDownsampledWeekly(candles) {
     if (!Array.isArray(candles) || candles.length < 30) return false;
-    // 檢查前 20 根週K的平均間隔，若超過 14 天代表 Yahoo 因 range 過長自動壓縮成月線
     const sampleCount = Math.min(20, candles.length - 1);
     const spanSec = candles[sampleCount].time - candles[0].time;
     const avgDays = spanSec / sampleCount / 86400;
     return avgDays > 14;
+  },
+
+  async fetchWithTimeout(url, opts = {}, timeoutMs = 4500) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, {
+        cache: 'no-store',
+        ...opts,
+        signal: controller.signal
+      });
+    } finally {
+      clearTimeout(timer);
+    }
   },
 
   async lookupSymbolName(rawSym, selectEl, favMap) {
@@ -79,7 +92,7 @@ window.MarketAPI = {
       if (sym.endsWith('.TW') || sym.endsWith('.TWO')) {
         try {
           const twUrl = `https://tw.stock.yahoo.com/quote/${encodeURIComponent(sym)}`;
-          const res = await fetch(this.worker + encodeURIComponent(twUrl));
+          const res = await this.fetchWithTimeout(this.worker + encodeURIComponent(twUrl));
           if (res.ok) {
             const html = await res.text();
             const titleMatch = html.match(/<title[^>]*>([^<(（]+)/i);
@@ -98,7 +111,7 @@ window.MarketAPI = {
     for (const sym of candidates) {
       try {
         const sUrl = 'https://' + 'query1.finance.yahoo' + `.com/v1/finance/search?q=${encodeURIComponent(sym)}&lang=zh-Hant-TW®ion=TW"esCount=1`;
-        const res = await fetch(this.worker + encodeURIComponent(sUrl));
+        const res = await this.fetchWithTimeout(this.worker + encodeURIComponent(sUrl));
         const q = (await res.json()).quotes?.at(0);
         const foundName = q?.shortname || q?.longname;
         if (foundName) {
@@ -118,7 +131,13 @@ window.MarketAPI = {
 
   parseYahoo(raw, intv = '1d') {
     const json = typeof raw === 'string' ? JSON.parse(raw) : raw;
-    const r = json.chart.result.at(0), q = r.indicators.quote.at(0);
+    const r = json?.chart?.result?.at(0);
+    const q = r?.indicators?.quote?.at(0);
+    if (!r?.timestamp || !q) throw new Error('empty');
+
+    const metaPrice = Number(r?.meta?.regularMarketPrice);
+    const metaTime = Number(r?.meta?.regularMarketTime);
+
     const rawList = r.timestamp.map((t, i) => ({
       time: t,
       open: Number(q.open.at(i)?.toFixed(2)),
@@ -130,33 +149,111 @@ window.MarketAPI = {
 
     const list = this.normalizeCandlesForInterval(rawList, intv);
     if (!list.length) throw new Error('empty');
+
+    // 以 meta.regularMarketPrice 同步最新報價，縮短盤中尚未寫入最後一根收盤的延遲
+    if (!Number.isNaN(metaPrice) && metaPrice > 0) {
+      const lastBar = list[list.length - 1];
+      const roundedMeta = Number(metaPrice.toFixed(2));
+      const barSpanSec = intv === '60m' ? 3600 : (intv === '1d' ? 86400 : 0);
+      if (barSpanSec > 0 && !Number.isNaN(metaTime) && metaTime > lastBar.time + barSpanSec) {
+        const bucketTime = intv === '60m'
+          ? Math.floor(metaTime / 3600) * 3600
+          : Math.floor((metaTime + 8 * 3600) / 86400) * 86400 - 8 * 3600;
+        list.push({
+          time: bucketTime,
+          open: lastBar.close,
+          high: Math.max(lastBar.close, roundedMeta),
+          low: Math.min(lastBar.close, roundedMeta),
+          close: roundedMeta,
+          volume: 0
+        });
+      } else {
+        lastBar.close = roundedMeta;
+        lastBar.high = Math.max(lastBar.high, roundedMeta);
+        lastBar.low = Math.min(lastBar.low, roundedMeta);
+      }
+    }
+
     return list;
   },
 
+  async queryYahooHost(host, sym, intv, range) {
+    const bust = `&_=${Date.now()}`;
+    const yUrl = `https://${host}/v8/finance/chart/${encodeURIComponent(sym)}?interval=${intv}&range=${range}&includePrePost=true${bust}`;
+    const res = await this.fetchWithTimeout(this.worker + encodeURIComponent(yUrl));
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return this.parseYahoo(await res.text(), intv);
+  },
+
   async queryYahoo(sym, intv, customRange = null) {
-    // 1wk 改用 5y（約 260 根純週K），避免 Yahoo 在 max/10y 時對歷史區段降採樣成月K
-    const rangeMap = { '60m': '2y', '1d': '2y', '1wk': '5y', '1mo': 'max' };
+    const rangeMap = { '60m': '1mo', '1d': '2y', '1wk': '5y', '1mo': 'max' };
     const range = customRange || rangeMap[intv] || '2y';
-    const yUrl = 'https://' + 'query1.finance.yahoo' + `.com/v8/finance/chart/${encodeURIComponent(sym)}?interval=${intv}&range=${range}`;
-    try {
-      const res = await fetch(this.worker + encodeURIComponent(yUrl));
-      if (res.ok) {
-        const parsed = this.parseYahoo(await res.text(), intv);
-        // 若該標的在預設 range 下前段仍被 Yahoo 壓縮成月線，自動改抓 2y 純週線
+    const hosts = ['query1.finance.yahoo.com', 'query2.finance.yahoo.com'];
+
+    for (const host of hosts) {
+      try {
+        const parsed = await this.queryYahooHost(host, sym, intv, range);
         if (intv === '1wk' && !customRange && this.isDownsampledWeekly(parsed)) {
           return await this.queryYahoo(sym, intv, '2y');
         }
         return parsed;
-      }
-    } catch (e) {}
+      } catch (e) {}
+    }
     return null;
+  },
+
+  async fetchLatestBinancePrice(sym, intv, baseList) {
+    try {
+      const res = await this.fetchWithTimeout(
+        `https://api.binance.com/api/v3/ticker/price?symbol=${encodeURIComponent(sym)}&_=${Date.now()}`,
+        {},
+        2500
+      );
+      if (!res.ok) return baseList;
+      const json = await res.json();
+      const livePrice = Number(json?.price);
+      if (Number.isNaN(livePrice) || livePrice <= 0 || !Array.isArray(baseList) || !baseList.length) {
+        return baseList;
+      }
+
+      const nowSec = Math.floor(Date.now() / 1000);
+      const stepSec = intv === '60m' ? 3600 : (intv === '1d' ? 86400 : 0);
+      const nextList = baseList.map(b => ({ ...b }));
+      const last = nextList[nextList.length - 1];
+
+      if (stepSec > 0 && nowSec >= last.time + stepSec) {
+        const newTime = intv === '60m'
+          ? Math.floor(nowSec / 3600) * 3600
+          : Math.floor(nowSec / 86400) * 86400;
+        if (newTime > last.time) {
+          nextList.push({
+            time: newTime,
+            open: last.close,
+            high: Math.max(last.close, livePrice),
+            low: Math.min(last.close, livePrice),
+            close: livePrice,
+            volume: 0
+          });
+          return this.normalizeCandlesForInterval(nextList, intv);
+        }
+      }
+
+      last.close = livePrice;
+      last.high = Math.max(last.high, livePrice);
+      last.low = Math.min(last.low, livePrice);
+      return nextList;
+    } catch (e) {
+      return baseList;
+    }
   },
 
   async fetchCandles(rawSym, intv, isIncremental = false) {
     if (rawSym.endsWith('USDT')) {
       const bMap = { '60m': '1h', '1d': '1d', '1wk': '1w', '1mo': '1M' };
-      const limit = isIncremental ? 5 : 1000;
-      const res = await fetch('https://' + 'api.binance' + `.com/api/v3/klines?symbol=${rawSym}&interval=${bMap[intv] || '1d'}&limit=${limit}`);
+      const limit = isIncremental ? 10 : 1000;
+      const res = await this.fetchWithTimeout(
+        `https://api.binance.com/api/v3/klines?symbol=${encodeURIComponent(rawSym)}&interval=${bMap[intv] || '1d'}&limit=${limit}&_=${Date.now()}`
+      );
       const mapped = (await res.json()).map(d => ({
         time: Number(d.at(0)) / 1000,
         open: Number(d.at(1)),
@@ -165,14 +262,16 @@ window.MarketAPI = {
         close: Number(d.at(4)),
         volume: Number(d.at(5))
       }));
+      const normalized = this.normalizeCandlesForInterval(mapped, intv);
+      const withLive = await this.fetchLatestBinancePrice(rawSym, intv, normalized);
       return {
         sym: rawSym,
-        data: this.normalizeCandlesForInterval(mapped, intv)
+        data: withLive
       };
     }
 
     const candidates = /^[0-9]{4,6}[A-Z]?$/.test(rawSym) ? [`${rawSym}.TW`, `${rawSym}.TWO`] : [rawSym];
-    const quickRange = isIncremental ? (intv === '60m' ? '5d' : '3mo') : null;
+    const quickRange = isIncremental ? (intv === '60m' ? '2d' : '1mo') : null;
 
     for (const cSym of candidates) {
       const data = await this.queryYahoo(cSym, intv, quickRange);
