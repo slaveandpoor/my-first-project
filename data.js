@@ -179,12 +179,7 @@ window.MarketAPI = {
 
   async queryYahooHost(host, sym, intv, range) {
     const bust = `&_=${Date.now()}`;
-    let queryStr = `interval=${intv}&range=${range}&includePrePost=true${bust}`;
-    if (intv === '60m' && range === '730d') {
-      const nowSec = Math.floor(Date.now() / 1000);
-      const startSec = nowSec - 235 * 86400; // 抓約 7.8 個月 60 分K，確保 6.5 個月視角與 MA240 完整
-      queryStr = `interval=60m&period1=${startSec}&period2=${nowSec}&includePrePost=true${bust}`;
-    }
+    const queryStr = `interval=${intv}&range=${range}&includePrePost=true${bust}`;
     const yUrl = `https://${host}/v8/finance/chart/${encodeURIComponent(sym)}?${queryStr}`;
     const res = await this.fetchWithTimeout(this.worker + encodeURIComponent(yUrl));
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
