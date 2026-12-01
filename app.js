@@ -1530,8 +1530,12 @@ function initApp() {
     drawCtx.font = isMobile() ? 'bold 10px sans-serif' : 'bold 11px sans-serif';
     const padX = 6, h = 17;
     const w = drawCtx.measureText(summaryLabel).width + padX * 2;
+    const plotW = Math.max(20, chartContainer.clientWidth - getPriceScaleWidth());
+    const minDrawX = 2;
+    const maxDrawX = Math.max(minDrawX, plotW - w - 2);
+    const clampedDrawX = Math.max(minDrawX, Math.min(maxDrawX, lp.x - w / 2));
     drawCtx.restore();
-    return { x: lp.x - w / 2, y: lp.y - h / 2, w, h, centerX: lp.x, centerY: lp.y, text: summaryLabel };
+    return { x: clampedDrawX, y: lp.y - h / 2, w, h, centerX: clampedDrawX + w / 2, centerY: lp.y, text: summaryLabel };
   }
 
   function openCreateNoteModal(p1, p2) {
@@ -2217,7 +2221,6 @@ function initApp() {
     return lastCandles[idx]?.time ?? null;
   }
 
-  // ===== 核心座標轉換：精準將 {logical/time, price} 轉為 chartContainer 內像素 =====
   function pointToPixel(pt) {
     if (!pt || !lastCandles.length) return null;
     const ts = chart.timeScale();
@@ -2423,7 +2426,11 @@ function initApp() {
     const padX = isMovableBadge ? 6 : 5;
     const h = isMovableBadge ? 17 : 15;
     const w = ctx.measureText(text).width + padX * 2;
-    const drawX = align === 'right' ? x - w : (align === 'center' ? x - w / 2 : x);
+    const rawDrawX = align === 'right' ? x - w : (align === 'center' ? x - w / 2 : x);
+    const plotW = Math.max(20, (ctx === drawCtx ? (chartContainer.clientWidth - getPriceScaleWidth()) : (chartsWrapper ? chartsWrapper.clientWidth - getPriceScaleWidth() : chartContainer.clientWidth)));
+    const minDrawX = 2;
+    const maxDrawX = Math.max(minDrawX, plotW - w - 2);
+    const drawX = isMovableBadge ? Math.max(minDrawX, Math.min(maxDrawX, rawDrawX)) : rawDrawX;
     const fillAlpha = bgAlpha !== null ? bgAlpha : 1;
     ctx.fillStyle = `rgba(24, 30, 46, ${fillAlpha})`;
     ctx.fillRect(drawX, y - h / 2, w, h);
@@ -2680,7 +2687,6 @@ function initApp() {
     drawCtx.restore();
   }
 
-  // ===== 修正高低點與現價標籤位置，確保緊貼對應 K 棒且不超出繪圖區 =====
   function drawCandlePriceMarkers() {
     lastRenderedMarkerRects = { high: null, low: null, current: null };
     if (!lastCandles.length) return;
@@ -3952,5 +3958,6 @@ function initApp() {
     if (wlAddNameInput) wlAddNameInput.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); handleAddItem(); } };
   }
 
+  syncAllChartSizes();
   switchSymbol(currentSymbol);
 }
