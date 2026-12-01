@@ -49,6 +49,40 @@ function initApp() {
   const ohlcLegend = document.getElementById('ohlc-legend');
   const volLegend = document.getElementById('vol-legend');
   const subLegend = document.getElementById('sub-legend');
+
+  if (ohlcLegend) {
+    Object.assign(ohlcLegend.style, {
+      position: 'relative',
+      display: 'inline-block',
+      background: '#131722',
+      padding: '4px 8px',
+      borderRadius: '5px',
+      zIndex: '25',
+      lineHeight: '1.45',
+      maxWidth: 'calc(100% - 76px)'
+    });
+  }
+  if (volLegend) {
+    Object.assign(volLegend.style, {
+      position: 'relative',
+      display: 'inline-block',
+      background: '#131722',
+      padding: '2px 7px',
+      borderRadius: '4px',
+      zIndex: '25'
+    });
+  }
+  if (subLegend) {
+    Object.assign(subLegend.style, {
+      position: 'relative',
+      display: 'inline-block',
+      background: '#131722',
+      padding: '2px 7px',
+      borderRadius: '4px',
+      zIndex: '25'
+    });
+  }
+
   const symbolSelect = document.getElementById('symbol-select');
   const intervalSelect = document.getElementById('interval-select'), customInput = document.getElementById('custom-symbol'), searchBtn = document.getElementById('search-btn');
   const favBtn = document.getElementById('fav-btn'), manageFavBtn = document.getElementById('manage-fav-btn');
