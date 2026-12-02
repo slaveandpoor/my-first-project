@@ -325,6 +325,33 @@ function initApp() {
 
   const TF_ORDER = ['1mo', '1wk', '1d', '60m'];
   const TF_NAMES = { '1mo': '月線', '1wk': '週線', '1d': '日線', '60m': '60分線' };
+  const LAST_VIEWED_LOCAL_KEY = 'last_viewed_chart_v1';
+
+  function saveLastViewedState(sym = currentSymbol, intv = currentInterval) {
+    try {
+      const cleanSym = String(sym || '').trim().toUpperCase();
+      const cleanIntv = TF_ORDER.includes(intv) ? intv : '1d';
+      if (!cleanSym) return;
+      localStorage.setItem(LAST_VIEWED_LOCAL_KEY, JSON.stringify({
+        symbol: cleanSym,
+        interval: cleanIntv,
+        updatedAt: Date.now()
+      }));
+    } catch (e) {}
+  }
+
+  function loadLastViewedState() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(LAST_VIEWED_LOCAL_KEY) || 'null');
+      if (!raw || typeof raw !== 'object') return null;
+      const sym = String(raw.symbol || '').trim().toUpperCase();
+      const intv = TF_ORDER.includes(raw.interval) ? raw.interval : null;
+      if (!sym) return null;
+      return { symbol: sym, interval: intv };
+    } catch (e) {
+      return null;
+    }
+  }
 
   const getDrawDocRef = (sym = currentSymbol, intv = currentInterval) =>
     db.collection('chart_drawings').doc(`${encodeURIComponent(sym)}__${intv}`);
@@ -934,6 +961,7 @@ function initApp() {
     if (nextTf === currentInterval) return;
     currentInterval = nextTf;
     if (intervalSelect) intervalSelect.value = nextTf;
+    saveLastViewedState(currentSymbol, currentInterval);
     statusBadge.style.color = '#90caf9';
     statusBadge.textContent = `⏱️ ${currentName} → ${TF_NAMES[nextTf] || nextTf}`;
     switchSymbol(currentSymbol, { preserveTimeRange: false });
@@ -1222,7 +1250,16 @@ function initApp() {
   let mobileLastArmTap = { time: 0, key: '' };
   let suppressNextClick = false;
   let lastTapInfo = { time: 0, target: null };
-  let currentSymbol = symbolSelect.value, currentName = '台積電', currentInterval = intervalSelect.value;
+
+  const lastViewedInit = loadLastViewedState();
+  let currentSymbol = lastViewedInit?.symbol || symbolSelect.value;
+  let currentName = '台積電';
+  let currentInterval = lastViewedInit?.interval || intervalSelect.value;
+  if (intervalSelect && TF_ORDER.includes(currentInterval)) intervalSelect.value = currentInterval;
+  if (symbolSelect && currentSymbol && symbolSelect.querySelector(`option[value="${currentSymbol}"]`)) {
+    symbolSelect.value = currentSymbol;
+  }
+
   let unsub = null, liveTimer = null, favMap = {}, lastCandles = [], syncingCross = false, indicators = null;
   let subDataMap = new Map();
   let keyboardBarIndex = -1;
@@ -3673,6 +3710,7 @@ function initApp() {
       const res = await window.MarketAPI.fetchCandles(sym, intv, silent);
       if (!silent) {
         currentSymbol = res.sym;
+        saveLastViewedState(currentSymbol, currentInterval);
         lastCandles = window.MarketAPI.normalizeCandlesForInterval(res.data, intv);
         const customMatch = findWatchlistItem(currentSymbol);
         const builtinMatch = findBuiltinWatchlistItem(currentSymbol);
@@ -3706,6 +3744,7 @@ function initApp() {
     } else if (!preserveTimeRange) {
       preservedTimeRange = null;
     }
+    saveLastViewedState(clean, currentInterval);
     if (liveTimer) clearInterval(liveTimer);
     isDrawMode = false; pendingPoint = null; hoverPoint = null;
     selectedTarget = null; hoveredTarget = null; mobileArmedTarget = null; dragState = null;
@@ -3713,6 +3752,11 @@ function initApp() {
     loadData(clean, currentInterval, false);
     liveTimer = setInterval(() => loadData(currentSymbol, currentInterval, true), 15000);
   }
+
+  window.addEventListener('pagehide', () => saveLastViewedState(currentSymbol, currentInterval));
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') saveLastViewedState(currentSymbol, currentInterval);
+  });
 
   async function applyColorChange(newColor) {
     renderDrawings();
@@ -3905,7 +3949,11 @@ function initApp() {
     else if (matchedBuiltin) { activeGroupId = matchedBuiltin.group.id; renderGroupSwitcherBar(); }
     switchSymbol(symbolSelect.value);
   };
-  intervalSelect.onchange = () => { currentInterval = intervalSelect.value; switchSymbol(currentSymbol, { preserveTimeRange: false }); };
+  intervalSelect.onchange = () => {
+    currentInterval = intervalSelect.value;
+    saveLastViewedState(currentSymbol, currentInterval);
+    switchSymbol(currentSymbol, { preserveTimeRange: false });
+  };
   searchBtn.onclick = () => switchSymbol(customInput.value);
   customInput.onkeydown = e => { if (e.key === 'Enter') switchSymbol(customInput.value); };
   toggleMa.onchange = applyVisibility; toggleBb.onchange = applyVisibility; toggleDeduct.onchange = updateDeductionMarkers;
@@ -4014,6 +4062,7 @@ function initApp() {
     if (wlAddNameInput) wlAddNameInput.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); handleAddItem(); } };
   }
 
+  preservedTimeRange = null;
   syncAllChartSizes();
-  switchSymbol(currentSymbol);
+  switchSymbol(currentSymbol, { preserveTimeRange: false });
 }
