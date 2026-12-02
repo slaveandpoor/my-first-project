@@ -389,6 +389,15 @@ function initApp() {
   let undoStack = [];
   let markerLabelsState = {};
   let lastRenderedMarkerRects = { high: null, low: null, current: null };
+  let drawRafId = null;
+
+  function scheduleRenderDrawings() {
+    if (drawRafId !== null) return;
+    drawRafId = requestAnimationFrame(() => {
+      drawRafId = null;
+      renderDrawings();
+    });
+  }
 
   function getDefaultMarkerLabels() {
     return {
@@ -452,6 +461,7 @@ function initApp() {
     priceLines = [];
     cloudLines.forEach(item => priceLines.push(createSolidPriceLine(item, false)));
     syncPriceLinesStyle();
+    syncPointsWithCandles();
     renderDrawings();
     renderDrawingsList();
     updateStatusText();
@@ -1478,24 +1488,6 @@ function initApp() {
     return { diff: diffDisplay, diffStr: `${diffDisplay >= 0 ? '+' : ''}${diffDisplay}`, pctDisplay };
   }
 
-  function getMeasureLabelPoint(shape) {
-    const p1Px = pointToPixel(shape?.p1);
-    const p2Px = pointToPixel(shape?.p2);
-    if (p1Px && p2Px) {
-      const midX = (p1Px.x + p2Px.x) / 2;
-      const midY = (p1Px.y + p2Px.y) / 2;
-      const snappedMid = pixelToPoint(midX, midY);
-      if (snappedMid) return snappedMid;
-    }
-    const midLogical = ((shape?.p1?.logical ?? 0) + (shape?.p2?.logical ?? 0)) / 2;
-    const midPrice = (((shape?.p1?.price ?? 0) + (shape?.p2?.price ?? 0)) / 2);
-    return {
-      logical: Number(midLogical.toFixed(3)),
-      time: logicalToTime(midLogical),
-      price: Number(midPrice.toFixed(2))
-    };
-  }
-
   function getMeasureLabelBoxRect(shape) {
     if (shape?.labelHidden) return null;
     const p1Px = pointToPixel(shape?.p1);
@@ -1728,7 +1720,7 @@ function initApp() {
     chart.timeScale().setVisibleLogicalRange(nextRange);
     volChart.timeScale().setVisibleLogicalRange(nextRange);
     if (subIndicatorContainer.style.display !== 'none') subChart.timeScale().setVisibleLogicalRange(nextRange);
-    requestAnimationFrame(renderDrawings);
+    scheduleRenderDrawings();
   }
 
   if (zoomInBtn) zoomInBtn.onclick = e => { e.preventDefault(); e.stopPropagation(); zoomVisibleRange(0.75); };
@@ -1751,7 +1743,7 @@ function initApp() {
       updateLegends(lastCandles.at(-1));
       updateSubLegend(lastCandles.at(-1).time);
     }
-    requestAnimationFrame(renderDrawings);
+    scheduleRenderDrawings();
     statusBadge.style.color = '#90caf9';
     statusBadge.textContent = `↺ 已恢復 ${currentName} [${TF_NAMES[currentInterval] || currentInterval}] 標準視角`;
   }
@@ -2204,7 +2196,7 @@ function initApp() {
       }
       vlineOverlayCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
-    renderDrawings();
+    scheduleRenderDrawings();
   }
 
   new ResizeObserver(() => {
@@ -2836,7 +2828,6 @@ function initApp() {
   }
 
   function renderDrawings() {
-    syncPointsWithCandles();
     const w = chartContainer.clientWidth;
     const h = chartContainer.clientHeight;
     drawCtx.clearRect(0, 0, w, h);
@@ -3421,19 +3412,19 @@ function initApp() {
     if (!r) return;
     volChart.timeScale().setVisibleLogicalRange(r);
     if (subIndicatorContainer.style.display !== 'none') subChart.timeScale().setVisibleLogicalRange(r);
-    renderDrawings();
+    scheduleRenderDrawings();
   });
   volChart.timeScale().subscribeVisibleLogicalRangeChange(r => {
     if (!r) return;
     chart.timeScale().setVisibleLogicalRange(r);
     if (subIndicatorContainer.style.display !== 'none') subChart.timeScale().setVisibleLogicalRange(r);
-    renderDrawings();
+    scheduleRenderDrawings();
   });
   subChart.timeScale().subscribeVisibleLogicalRangeChange(r => {
     if (!r) return;
     chart.timeScale().setVisibleLogicalRange(r);
     volChart.timeScale().setVisibleLogicalRange(r);
-    renderDrawings();
+    scheduleRenderDrawings();
   });
 
   const fmtTime = t => {
@@ -3525,7 +3516,7 @@ function initApp() {
       applyDefaultVisibleRange(candles);
     }
     syncAllChartSizes();
-    requestAnimationFrame(renderDrawings);
+    scheduleRenderDrawings();
   }
 
   chart.subscribeCrosshairMove(p => {
