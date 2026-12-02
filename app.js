@@ -2042,6 +2042,63 @@ function initApp() {
     return { logical, time: resolvedTime, price: snappedPrice, snapLabel };
   }
 
+  function snapPriceToCandleOhlc(rawPrice, barIdx = -1, mx = null) {
+    const fallback = Number(Number(rawPrice).toFixed(2));
+    if (!lastCandles.length || rawPrice == null || Number.isNaN(Number(rawPrice))) {
+      return { price: fallback, label: '' };
+    }
+    const py = candleSeries.priceToCoordinate(Number(rawPrice));
+    if (py === null || py === undefined || Number.isNaN(py)) {
+      return { price: fallback, label: '' };
+    }
+
+    const snapPxTol = isMobile() ? 14 : 9;
+    let best = null;
+    let bestDist = Infinity;
+
+    const addBarCandidates = bar => {
+      if (!bar) return;
+      const cands = [
+        { key: '開盤', val: bar.open },
+        { key: '最高', val: bar.high },
+        { key: '最低', val: bar.low },
+        { key: '收盤', val: bar.close }
+      ];
+      cands.forEach(cand => {
+        const cy = candleSeries.priceToCoordinate(cand.val);
+        if (cy !== null && cy !== undefined && !Number.isNaN(cy)) {
+          const dist = Math.abs(py - cy);
+          if (dist <= snapPxTol && dist < bestDist) {
+            bestDist = dist;
+            best = cand;
+          }
+        }
+      });
+    };
+
+    if (barIdx >= 0 && barIdx < lastCandles.length) {
+      addBarCandidates(lastCandles[barIdx]);
+    } else if (mx != null && !Number.isNaN(mx)) {
+      const log = chart.timeScale().coordinateToLogical(mx);
+      if (log !== null && !Number.isNaN(log)) {
+        const approxIdx = Math.max(0, Math.min(lastCandles.length - 1, Math.round(log)));
+        addBarCandidates(lastCandles[approxIdx]);
+      }
+    } else {
+      const range = chart.timeScale().getVisibleLogicalRange();
+      const start = range ? Math.max(0, Math.floor(range.from)) : 0;
+      const end = range ? Math.min(lastCandles.length - 1, Math.ceil(range.to)) : lastCandles.length - 1;
+      for (let i = start; i <= end; i++) {
+        addBarCandidates(lastCandles[i]);
+      }
+    }
+
+    if (best) {
+      return { price: Number(Number(best.val).toFixed(2)), label: best.key };
+    }
+    return { price: fallback, label: '' };
+  }
+
   function calcCandleMetrics(bar) {
     const o = Number(bar.open), h = Number(bar.high), l = Number(bar.low), c = Number(bar.close);
     const fmtDec = (n, digits) => Number(n.toFixed(digits)).toFixed(digits);
@@ -2941,13 +2998,14 @@ function initApp() {
     }));
   }
 
-  function applyDragAtPixel(mx, my) {
+  function applyDragAtPixel(mx, my, disableSnap = false) {
     if (!dragState) return;
     const pt = pixelToPoint(mx, my);
     if (!pt) return;
     const { target, mode, startPt, origItem, origMarkerLabels } = dragState;
     const dLogical = pt.logical - startPt.logical;
     const dPrice = pt.price - startPt.price;
+    let snappedLabel = '';
 
     if (target.kind === 'marker') {
       const key = target.markerKey;
@@ -2970,7 +3028,10 @@ function initApp() {
     }
 
     if (target.kind === 'line') {
-      cloudLines[target.index] = { ...origItem, price: Number((origItem.price + dPrice).toFixed(2)) };
+      const rawNextPrice = origItem.price + dPrice;
+      const snapped = disableSnap ? { price: Number(rawNextPrice.toFixed(2)), label: '' } : snapPriceToCandleOhlc(rawNextPrice, -1, mx);
+      snappedLabel = snapped.label;
+      cloudLines[target.index] = { ...origItem, price: snapped.price };
       syncPriceLinesStyle();
     } else if (target.kind === 'shape') {
       if (mode === 'ratioLine' || mode === 'midLine') return;
@@ -2987,28 +3048,76 @@ function initApp() {
       } else if (mode === 'p2Label') {
         s.p2LabelPos = { logical: pt.logical, time: pt.time, price: pt.price };
       } else if (mode === 'move') {
-        if (s.p1) { const nl = Number((s.p1.logical + dLogical).toFixed(3)); s.p1 = { ...s.p1, logical: nl, time: logicalToTime(nl), price: Number((s.p1.price + dPrice).toFixed(2)) }; }
-        if (s.p2) { const nl2 = Number((s.p2.logical + dLogical).toFixed(3)); s.p2 = { ...s.p2, logical: nl2, time: logicalToTime(nl2), price: Number((s.p2.price + dPrice).toFixed(2)) }; }
-        if (s.labelPos) { const nl3 = Number((s.labelPos.logical + dLogical).toFixed(3)); s.labelPos = { ...s.labelPos, logical: nl3, time: logicalToTime(nl3), price: Number((s.labelPos.price + dPrice).toFixed(2)) }; }
-        if (s.p1LabelPos) { const nl = Number((s.p1LabelPos.logical + dLogical).toFixed(3)); s.p1LabelPos = { ...s.p1LabelPos, logical: nl, time: logicalToTime(nl), price: Number((s.p1LabelPos.price + dPrice).toFixed(2)) }; }
-        if (s.p2LabelPos) { const nl = Number((s.p2LabelPos.logical + dLogical).toFixed(3)); s.p2LabelPos = { ...s.p2LabelPos, logical: nl, time: logicalToTime(nl), price: Number((s.p2LabelPos.price + dPrice).toFixed(2)) }; }
-        if (s.midPricePos) { const nl4 = Number((s.midPricePos.logical + dLogical).toFixed(3)); s.midPricePos = { ...s.midPricePos, logical: nl4, time: logicalToTime(nl4), price: Number((s.midPricePos.price + dPrice).toFixed(2)) }; }
+        const nextP1Logical = s.p1 ? Number((s.p1.logical + dLogical).toFixed(3)) : null;
+        const nextP2Logical = s.p2 ? Number((s.p2.logical + dLogical).toFixed(3)) : null;
+        let p1Price = s.p1 ? s.p1.price + dPrice : null;
+        let p2Price = s.p2 ? s.p2.price + dPrice : null;
+        let priceDeltaApplied = dPrice;
+
+        if (!disableSnap && s.p1 && s.p2) {
+          const idx1 = Math.max(0, Math.min(lastCandles.length - 1, Math.round(nextP1Logical)));
+          const idx2 = Math.max(0, Math.min(lastCandles.length - 1, Math.round(nextP2Logical)));
+          const snap1 = snapPriceToCandleOhlc(p1Price, idx1, null);
+          const snap2 = snapPriceToCandleOhlc(p2Price, idx2, null);
+          if (snap1.label) {
+            const diffFromSnap1 = snap1.price - p1Price;
+            p1Price = snap1.price;
+            p2Price = Number((p2Price + diffFromSnap1).toFixed(2));
+            priceDeltaApplied = p1Price - s.p1.price;
+            snappedLabel = snap1.label;
+          } else if (snap2.label) {
+            const diffFromSnap2 = snap2.price - p2Price;
+            p2Price = snap2.price;
+            p1Price = Number((p1Price + diffFromSnap2).toFixed(2));
+            priceDeltaApplied = p2Price - s.p2.price;
+            snappedLabel = snap2.label;
+          } else {
+            p1Price = Number(p1Price.toFixed(2));
+            p2Price = Number(p2Price.toFixed(2));
+          }
+        } else if (!disableSnap && s.p1 && !s.p2) {
+          const idx1 = Math.max(0, Math.min(lastCandles.length - 1, Math.round(nextP1Logical)));
+          const snap1 = snapPriceToCandleOhlc(p1Price, idx1, null);
+          p1Price = snap1.price;
+          priceDeltaApplied = p1Price - s.p1.price;
+          snappedLabel = snap1.label;
+        } else {
+          if (p1Price != null) p1Price = Number(p1Price.toFixed(2));
+          if (p2Price != null) p2Price = Number(p2Price.toFixed(2));
+        }
+
+        if (s.p1) s.p1 = { ...s.p1, logical: nextP1Logical, time: logicalToTime(nextP1Logical), price: p1Price };
+        if (s.p2) s.p2 = { ...s.p2, logical: nextP2Logical, time: logicalToTime(nextP2Logical), price: p2Price };
+        if (s.labelPos) { const nl3 = Number((s.labelPos.logical + dLogical).toFixed(3)); s.labelPos = { ...s.labelPos, logical: nl3, time: logicalToTime(nl3), price: Number((s.labelPos.price + priceDeltaApplied).toFixed(2)) }; }
+        if (s.p1LabelPos) { const nl = Number((s.p1LabelPos.logical + dLogical).toFixed(3)); s.p1LabelPos = { ...s.p1LabelPos, logical: nl, time: logicalToTime(nl), price: Number((s.p1LabelPos.price + priceDeltaApplied).toFixed(2)) }; }
+        if (s.p2LabelPos) { const nl = Number((s.p2LabelPos.logical + dLogical).toFixed(3)); s.p2LabelPos = { ...s.p2LabelPos, logical: nl, time: logicalToTime(nl), price: Number((s.p2LabelPos.price + priceDeltaApplied).toFixed(2)) }; }
+        if (s.midPricePos) { const nl4 = Number((s.midPricePos.logical + dLogical).toFixed(3)); s.midPricePos = { ...s.midPricePos, logical: nl4, time: logicalToTime(nl4), price: Number((s.midPricePos.price + priceDeltaApplied).toFixed(2)) }; }
         if (Array.isArray(s.ratioConfigs)) {
           s.ratioConfigs.forEach(cfg => {
             if (cfg?.labelPos && cfg.labelPos.price != null) {
               const nlR = Number((cfg.labelPos.logical + dLogical).toFixed(3));
-              cfg.labelPos = { ...cfg.labelPos, logical: nlR, time: logicalToTime(nlR), price: Number((cfg.labelPos.price + dPrice).toFixed(2)) };
+              cfg.labelPos = { ...cfg.labelPos, logical: nlR, time: logicalToTime(nlR), price: Number((cfg.labelPos.price + priceDeltaApplied).toFixed(2)) };
             }
           });
         }
       } else if (mode === 'p1') {
-        s.p1 = { logical: pt.logical, time: pt.time, price: pt.price };
+        const idx1 = Math.max(0, Math.min(lastCandles.length - 1, Math.round(pt.logical)));
+        const snap1 = disableSnap ? { price: pt.price, label: '' } : snapPriceToCandleOhlc(pt.price, idx1, mx);
+        snappedLabel = snap1.label;
+        s.p1 = { logical: pt.logical, time: pt.time, price: snap1.price };
       } else if (mode === 'p2') {
-        s.p2 = { logical: pt.logical, time: pt.time, price: pt.price };
+        const idx2 = Math.max(0, Math.min(lastCandles.length - 1, Math.round(pt.logical)));
+        const snap2 = disableSnap ? { price: pt.price, label: '' } : snapPriceToCandleOhlc(pt.price, idx2, mx);
+        snappedLabel = snap2.label;
+        s.p2 = { logical: pt.logical, time: pt.time, price: snap2.price };
       } else if (mode === 'top') {
-        if (s.p1.price >= s.p2.price) s.p1.price = pt.price; else s.p2.price = pt.price;
+        const snapTop = disableSnap ? { price: pt.price, label: '' } : snapPriceToCandleOhlc(pt.price, -1, mx);
+        snappedLabel = snapTop.label;
+        if (s.p1.price >= s.p2.price) s.p1.price = snapTop.price; else s.p2.price = snapTop.price;
       } else if (mode === 'bottom') {
-        if (s.p1.price < s.p2.price) s.p1.price = pt.price; else s.p2.price = pt.price;
+        const snapBot = disableSnap ? { price: pt.price, label: '' } : snapPriceToCandleOhlc(pt.price, -1, mx);
+        snappedLabel = snapBot.label;
+        if (s.p1.price < s.p2.price) s.p1.price = snapBot.price; else s.p2.price = snapBot.price;
       } else if (mode === 'left') {
         if (s.p1.logical <= s.p2.logical) { s.p1.logical = pt.logical; s.p1.time = pt.time; }
         else { s.p2.logical = pt.logical; s.p2.time = pt.time; }
@@ -3018,6 +3127,12 @@ function initApp() {
       }
       cloudShapes[target.index] = s;
       renderDrawings();
+    }
+
+    if (snappedLabel !== activeSnapLabel) {
+      activeSnapLabel = snappedLabel;
+      const bar = lastCandles[keyboardBarIndex >= 0 ? keyboardBarIndex : lastCandles.length - 1];
+      if (bar) updateLegends(bar);
     }
   }
 
@@ -3050,13 +3165,18 @@ function initApp() {
     if (!dragState) return;
     const rect = chartContainer.getBoundingClientRect();
     dragState.moved = true;
-    applyDragAtPixel(e.clientX - rect.left, e.clientY - rect.top);
+    applyDragAtPixel(e.clientX - rect.left, e.clientY - rect.top, Boolean(e.shiftKey));
   });
 
   window.addEventListener('mouseup', async () => {
     if (!dragState) return;
     const finishedDrag = dragState;
     dragState = null;
+    if (activeSnapLabel) {
+      activeSnapLabel = '';
+      const bar = lastCandles[keyboardBarIndex >= 0 ? keyboardBarIndex : lastCandles.length - 1];
+      if (bar) updateLegends(bar);
+    }
     [chart, volChart, subChart].forEach(c => c.applyOptions({ handleScroll: true, handleScale: true }));
 
     if (finishedDrag.moved) {
@@ -3108,7 +3228,7 @@ function initApp() {
     const t = e.touches[0];
     const rect = chartContainer.getBoundingClientRect();
     dragState.moved = true;
-    applyDragAtPixel(t.clientX - rect.left, t.clientY - rect.top);
+    applyDragAtPixel(t.clientX - rect.left, t.clientY - rect.top, false);
     e.preventDefault();
   }, { passive: false });
 
@@ -3116,6 +3236,11 @@ function initApp() {
     if (!dragState) return;
     const finishedDrag = dragState;
     dragState = null;
+    if (activeSnapLabel) {
+      activeSnapLabel = '';
+      const bar = lastCandles[keyboardBarIndex >= 0 ? keyboardBarIndex : lastCandles.length - 1];
+      if (bar) updateLegends(bar);
+    }
     [chart, volChart, subChart].forEach(c => c.applyOptions({ handleScroll: true, handleScale: true }));
 
     if (finishedDrag.moved) {
@@ -3894,7 +4019,7 @@ function initApp() {
     if (tool === 'hline') {
       const price = snapped ? snapped.price : candleSeries.coordinateToPrice(p.point.y);
       if (price !== null && price !== undefined) {
-        pushUndoSnapshot(); isDrawMode = false; drawBtn.classList.remove('active');
+        pushUndoSnapshot();
         await docRef.set({
           interval: currentInterval,
           lines: firebase.firestore.FieldValue.arrayUnion({ interval: currentInterval, price: Number(Number(price).toFixed(2)), color, lineWidth })
@@ -3908,7 +4033,7 @@ function initApp() {
     if (!pt) return;
 
     if (tool === 'vline') {
-      pushUndoSnapshot(); isDrawMode = false; drawBtn.classList.remove('active');
+      pushUndoSnapshot();
       await docRef.set({
         interval: currentInterval,
         shapes: firebase.firestore.FieldValue.arrayUnion({ id: Date.now(), interval: currentInterval, type: 'vline', p1: pt, color, lineWidth })
@@ -3921,7 +4046,7 @@ function initApp() {
       pendingPoint = pt; hoverPoint = pt; updateStatusText();
     } else {
       const p1 = pendingPoint, p2 = pt;
-      pushUndoSnapshot(); isDrawMode = false; pendingPoint = null; hoverPoint = null; drawBtn.classList.remove('active');
+      pushUndoSnapshot(); pendingPoint = null; hoverPoint = null;
       renderDrawings(); updateStatusText();
 
       if (tool === 'textBox') { openCreateNoteModal(p1, p2); return; }
@@ -3984,85 +4109,93 @@ function initApp() {
     const handleAddGroup = async () => {
       const name = wlNewGroupInput.value.trim(); if (!name) return;
       const newGrp = { id: 'grp_' + Date.now(), name, items: [] };
-      watchlistGroups.push(newGrp); unifiedGroupOrder.push(newGrp.id); saveLocalUnifiedOrder(); wlNewGroupInput.value = '';
-      if (wlTargetGroupSelect) { await saveWatchlistGroups(); wlTargetGroupSelect.value = newGrp.id; pendingInsertAfterIndex = null; syncInsertControls(); renderWatchlistManagerModal(); }
-      else await saveWatchlistGroups();
+      watchlistGroups.push(newGrp); unifiedGroupOrder.push(newGrp.id); saveLocalUnifiedOrder();
+      wlNewGroupInput.value = ''; if (wlTargetGroupSelect) wlTargetGroupSelect.value = newGrp.id;
+      pendingInsertAfterIndex = null; await saveWatchlistGroups();
     };
     wlAddGroupBtn.onclick = handleAddGroup;
     wlNewGroupInput.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); handleAddGroup(); } };
   }
 
-  if (wlTargetGroupSelect) { wlTargetGroupSelect.onchange = () => { pendingInsertAfterIndex = null; syncInsertControls(); renderWatchlistManagerModal(); }; }
+  let lookupDebounceTimer = null;
+  if (wlLookupNameBtn && wlAddSymInput && wlAddNameInput) {
+    wlLookupNameBtn.onclick = async () => {
+      if (lookupDebounceTimer) clearTimeout(lookupDebounceTimer);
+      await autoPreviewSymbolName(true);
+    };
+    wlAddSymInput.oninput = () => {
+      if (lookupDebounceTimer) clearTimeout(lookupDebounceTimer);
+      if (!wlAddSymInput.value.trim()) { wlAddNameInput.value = ''; if (wlLookupHint) wlLookupHint.textContent = ''; return; }
+      lookupDebounceTimer = setTimeout(() => { autoPreviewSymbolName(false); }, 350);
+    };
+    wlAddSymInput.onkeydown = async e => {
+      if (e.key === 'Enter') {
+        e.preventDefault(); if (lookupDebounceTimer) clearTimeout(lookupDebounceTimer);
+        await autoPreviewSymbolName(false); if (wlAddItemBtn) wlAddItemBtn.click();
+      }
+    };
+  }
+
+  if (wlTargetGroupSelect) {
+    wlTargetGroupSelect.onchange = () => { pendingInsertAfterIndex = null; syncInsertControls(); renderWatchlistManagerModal(); };
+  }
   if (wlInsertAfterSelect) {
     wlInsertAfterSelect.onchange = () => {
       const val = wlInsertAfterSelect.value;
       pendingInsertAfterIndex = val === '' ? null : Number(val);
-      if (wlAddItemBtn) {
-        const grp = watchlistGroups.find(g => g.id === wlTargetGroupSelect?.value) || watchlistGroups[0];
-        const items = grp?.items || [];
-        wlAddItemBtn.textContent = (pendingInsertAfterIndex !== null && items[pendingInsertAfterIndex])
-          ? `📥 確認插入「${items[pendingInsertAfterIndex].label || items[pendingInsertAfterIndex].symbol}」下方`
-          : '加入自選';
-      }
-      renderWatchlistManagerModal();
+      syncInsertControls(); renderWatchlistManagerModal();
     };
   }
   if (wlCancelInsertBtn) {
-    wlCancelInsertBtn.onclick = () => { pendingInsertAfterIndex = null; if (wlLookupHint) wlLookupHint.textContent = ''; syncInsertControls(); renderWatchlistManagerModal(); };
-  }
-  if (wlLookupNameBtn) wlLookupNameBtn.onclick = () => autoPreviewSymbolName(true);
-
-  let autoLookupTimer = null;
-  if (wlAddSymInput) {
-    wlAddSymInput.addEventListener('input', () => {
-      clearTimeout(autoLookupTimer);
-      if (!wlAddSymInput.value.trim()) { if (wlLookupHint) wlLookupHint.textContent = ''; return; }
-      autoLookupTimer = setTimeout(() => autoPreviewSymbolName(false), 350);
-    });
-    wlAddSymInput.addEventListener('change', () => { clearTimeout(autoLookupTimer); autoPreviewSymbolName(false); });
-  }
-
-  if (wlAddItemBtn && wlAddSymInput) {
-    const handleAddItem = async () => {
-      const rawSym = wlAddSymInput.value.trim(); if (!rawSym) return;
-      const sym = normalizeSymbolCode(rawSym);
-      const grp = watchlistGroups.find(g => g.id === (wlTargetGroupSelect?.value || watchlistGroups[0]?.id)) || watchlistGroups[0];
-      if (!grp) return;
-      let customLabel = wlAddNameInput ? wlAddNameInput.value.trim() : '';
-      if (!customLabel) customLabel = (await window.MarketAPI.lookupSymbolName(sym, symbolSelect, favMap)) || sym;
-      if (!Array.isArray(grp.items)) grp.items = [];
-      const insertAfterIdx = pendingInsertAfterIndex;
-      const anchorItem = (insertAfterIdx !== null && grp.items[insertAfterIdx]) ? grp.items[insertAfterIdx] : null;
-      const existingIdx = grp.items.findIndex(it => normalizeSymbolCode(it.symbol) === sym);
-
-      if (existingIdx !== -1) {
-        grp.items[existingIdx].label = customLabel;
-        if (anchorItem && anchorItem.symbol !== sym) {
-          const [moved] = grp.items.splice(existingIdx, 1);
-          const newAnchorIdx = grp.items.findIndex(it => it.symbol === anchorItem.symbol);
-          grp.items.splice(newAnchorIdx + 1, 0, moved);
-        }
-      } else {
-        const newEntry = { symbol: sym, label: customLabel };
-        if (anchorItem) { const anchorIdx = grp.items.findIndex(it => it.symbol === anchorItem.symbol); grp.items.splice(anchorIdx + 1, 0, newEntry); }
-        else grp.items.push(newEntry);
-      }
-
-      if (normalizeSymbolCode(currentSymbol) === sym) { currentName = customLabel; if (lastCandles.length) updateLegends(lastCandles.at(-1)); updateStatusText(); }
-      pendingInsertAfterIndex = null; wlAddSymInput.value = ''; if (wlAddNameInput) wlAddNameInput.value = '';
-      await saveWatchlistGroups();
-      if (wlLookupHint) {
-        wlLookupHint.textContent = anchorItem
-          ? `✅ 已將 ${customLabel} (${sym}) 插入「${anchorItem.label || anchorItem.symbol}」下方（${grp.name}）`
-          : `✅ 已儲存 ${customLabel} (${sym}) 至「${grp.name}」`;
-      }
+    wlCancelInsertBtn.onclick = () => {
+      pendingInsertAfterIndex = null; syncInsertControls(); renderWatchlistManagerModal();
+      if (wlLookupHint) wlLookupHint.textContent = '已取消指定插入位置，後續加入將放在群組最後面。';
     };
-    wlAddItemBtn.onclick = handleAddItem;
-    wlAddSymInput.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); handleAddItem(); } };
-    if (wlAddNameInput) wlAddNameInput.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); handleAddItem(); } };
   }
 
-  preservedTimeRange = null;
-  syncAllChartSizes();
-  switchSymbol(currentSymbol, { preserveTimeRange: false });
+  if (wlAddItemBtn && wlAddSymInput && wlAddNameInput && wlTargetGroupSelect) {
+    wlAddItemBtn.onclick = async () => {
+      const sym = normalizeSymbolCode(wlAddSymInput.value); if (!sym) return;
+      const targetGrp = watchlistGroups.find(g => g.id === wlTargetGroupSelect.value) || watchlistGroups[0]; if (!targetGrp) return;
+      let label = wlAddNameInput.value.trim();
+      if (!label) {
+        if (wlLookupHint) wlLookupHint.textContent = `⏳ 正在查詢 ${sym} 名稱...`;
+        label = (await window.MarketAPI.lookupSymbolName(sym, symbolSelect, favMap)) || sym;
+        wlAddNameInput.value = label;
+      }
+
+      const existingInTarget = findWatchlistItem(sym, targetGrp.id);
+      if (existingInTarget) {
+        existingInTarget.item.label = label;
+        if (pendingInsertAfterIndex !== null && existingInTarget.iIdx !== pendingInsertAfterIndex + 1) {
+          const [moved] = targetGrp.items.splice(existingInTarget.iIdx, 1);
+          const insertPos = Math.max(0, Math.min(targetGrp.items.length, pendingInsertAfterIndex + (existingInTarget.iIdx < pendingInsertAfterIndex ? 0 : 1)));
+          targetGrp.items.splice(insertPos, 0, moved);
+        }
+        pendingInsertAfterIndex = null; wlAddSymInput.value = ''; wlAddNameInput.value = '';
+        if (wlLookupHint) wlLookupHint.textContent = `✅ 已更新「${targetGrp.name}」的 ${label} (${sym})`;
+        await saveWatchlistGroups(); return;
+      }
+
+      const existingAnywhere = findWatchlistItem(sym);
+      if (existingAnywhere) {
+        const [moved] = existingAnywhere.group.items.splice(existingAnywhere.iIdx, 1);
+        moved.label = label;
+        const insertPos = pendingInsertAfterIndex !== null ? Math.max(0, Math.min(targetGrp.items.length, pendingInsertAfterIndex + 1)) : targetGrp.items.length;
+        targetGrp.items.splice(insertPos, 0, moved);
+        pendingInsertAfterIndex = null; wlAddSymInput.value = ''; wlAddNameInput.value = '';
+        if (wlLookupHint) wlLookupHint.textContent = `✅ 已將 ${label} (${sym}) 移至「${targetGrp.name}」第 ${insertPos + 1} 檔`;
+        await saveWatchlistGroups(); return;
+      }
+
+      const insertPos = pendingInsertAfterIndex !== null ? Math.max(0, Math.min(targetGrp.items.length, pendingInsertAfterIndex + 1)) : targetGrp.items.length;
+      targetGrp.items.splice(insertPos, 0, { symbol: sym, label });
+      pendingInsertAfterIndex = null; wlAddSymInput.value = ''; wlAddNameInput.value = '';
+      if (wlLookupHint) wlLookupHint.textContent = `✅ 已加入 ${label} (${sym}) 至「${targetGrp.name}」第 ${insertPos + 1} 檔`;
+      await saveWatchlistGroups();
+    };
+  }
+
+  resizeCanvas();
+  switchSymbol(currentSymbol);
 }
