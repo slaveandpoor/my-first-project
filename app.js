@@ -50,15 +50,9 @@ function initApp() {
   const volLegend = document.getElementById('vol-legend');
   const subLegend = document.getElementById('sub-legend');
 
-  if (ohlcLegend) {
-    ohlcLegend.style.background = '#131722';
-  }
-  if (volLegend) {
-    volLegend.style.background = '#131722';
-  }
-  if (subLegend) {
-    subLegend.style.background = '#131722';
-  }
+  if (ohlcLegend) ohlcLegend.style.background = '#131722';
+  if (volLegend) volLegend.style.background = '#131722';
+  if (subLegend) subLegend.style.background = '#131722';
 
   const symbolSelect = document.getElementById('symbol-select');
   const intervalSelect = document.getElementById('interval-select'), customInput = document.getElementById('custom-symbol'), searchBtn = document.getElementById('search-btn');
@@ -280,8 +274,28 @@ function initApp() {
     return 'rgba(255, 255, 255, 0.85)';
   }
 
+  function toUnixSec(t) {
+    if (t == null) return null;
+    if (typeof t === 'number' && Number.isFinite(t)) {
+      return t > 1e12 ? Math.floor(t / 1000) : t;
+    }
+    if (typeof t === 'string') {
+      const asNum = Number(t);
+      if (Number.isFinite(asNum) && t.trim() !== '') return asNum > 1e12 ? Math.floor(asNum / 1000) : asNum;
+      const parsed = Date.parse(t);
+      if (!Number.isNaN(parsed)) return Math.floor(parsed / 1000);
+      return null;
+    }
+    if (typeof t === 'object' && 'year' in t && 'month' in t && 'day' in t) {
+      return Math.floor(Date.UTC(Number(t.year), Number(t.month) - 1, Number(t.day)) / 1000);
+    }
+    return null;
+  }
+
   function formatYmd(timestampSec) {
-    const d = new Date(timestampSec * 1000);
+    const sec = toUnixSec(timestampSec);
+    if (sec == null) return '';
+    const d = new Date(sec * 1000);
     const yyyy = d.getFullYear();
     const mm = String(d.getMonth() + 1).padStart(2, '0');
     const dd = String(d.getDate()).padStart(2, '0');
@@ -289,25 +303,22 @@ function initApp() {
   }
 
   function formatMmDd(timestampSec) {
-    const d = new Date(timestampSec * 1000);
+    const sec = toUnixSec(timestampSec);
+    if (sec == null) return '';
+    const d = new Date(sec * 1000);
     const mm = String(d.getMonth() + 1).padStart(2, '0');
     const dd = String(d.getDate()).padStart(2, '0');
     return `${mm}/${dd}`;
   }
 
   function formatAxisTick(time) {
-    if (typeof time === 'number') {
+    const sec = toUnixSec(time);
+    if (sec != null) {
       if (currentInterval === '1mo') {
-        const d = new Date(time * 1000);
+        const d = new Date(sec * 1000);
         return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}`;
       }
-      return formatYmd(time);
-    }
-    if (time && typeof time === 'object' && 'year' in time) {
-      const mm = String(time.month).padStart(2, '0');
-      if (currentInterval === '1mo') return `${time.year}/${mm}`;
-      const dd = String(time.day).padStart(2, '0');
-      return `${time.year}/${mm}/${dd}`;
+      return formatYmd(sec);
     }
     return String(time ?? '');
   }
@@ -460,7 +471,7 @@ function initApp() {
       delete copy.p1LabelHidden;
       delete copy.p2LabelHidden;
       delete copy.labelPos;
-      delete copy.labelHidden;
+      copy.labelHidden = false;
       delete copy.midPricePos;
       if (copy.type === 'box') {
         copy.showMidLine = true;
@@ -515,19 +526,10 @@ function initApp() {
         calledDesc = `終點價格 ${copy.p2.price}`;
       }
     } else if (copy.type === 'measure') {
-      const p1 = pointToPixel(copy.p1);
-      const p2 = pointToPixel(copy.p2);
-      const d1 = p1 ? Math.hypot(mx - p1.x, my - p1.y) : Infinity;
-      const d2 = p2 ? Math.hypot(mx - p2.x, my - p2.y) : Infinity;
-      if (d1 <= d2) {
-        copy.p1LabelHidden = false;
-        copy.p1LabelPos = { logical: clickPt.logical, time: clickPt.time, price: clickPt.price };
-        calledDesc = `起點價格 ${copy.p1.price}`;
-      } else {
-        copy.p2LabelHidden = false;
-        copy.p2LabelPos = { logical: clickPt.logical, time: clickPt.time, price: clickPt.price };
-        calledDesc = `終點價格 ${copy.p2.price}`;
-      }
+      copy.labelHidden = false;
+      copy.labelPos = { logical: clickPt.logical, time: clickPt.time, price: clickPt.price };
+      const st = calcStartToTargetStats(copy.p1, copy.p2);
+      calledDesc = `量測標籤 ${st.pctDisplay} | 差 ${st.diffStr}`;
     } else if (copy.type === 'box') {
       copy.showMidPrice = true;
       copy.midPricePos = { logical: clickPt.logical, time: clickPt.time, price: clickPt.price };
@@ -651,9 +653,7 @@ function initApp() {
   }
 
   function saveLocalUnifiedOrder() {
-    try {
-      localStorage.setItem(UNIFIED_ORDER_LOCAL_KEY, JSON.stringify(unifiedGroupOrder));
-    } catch (e) {}
+    try { localStorage.setItem(UNIFIED_ORDER_LOCAL_KEY, JSON.stringify(unifiedGroupOrder)); } catch (e) {}
   }
 
   function getOrderedAllGroups() {
@@ -690,12 +690,8 @@ function initApp() {
       else if (wlMap.has(entry.id)) nextWl.push(wlMap.get(entry.id));
     });
 
-    builtinMarketGroups.forEach(g => {
-      if (!nextBuiltin.some(x => x.id === g.id)) nextBuiltin.push(g);
-    });
-    watchlistGroups.forEach(g => {
-      if (!nextWl.some(x => x.id === g.id)) nextWl.push(g);
-    });
+    builtinMarketGroups.forEach(g => { if (!nextBuiltin.some(x => x.id === g.id)) nextBuiltin.push(g); });
+    watchlistGroups.forEach(g => { if (!nextWl.some(x => x.id === g.id)) nextWl.push(g); });
 
     builtinMarketGroups = nextBuiltin;
     watchlistGroups = nextWl;
@@ -708,14 +704,9 @@ function initApp() {
     saveLocalWatchlist();
     renderWatchlistDropdown();
     renderGroupSwitcherBar();
-    if (watchlistBackdrop?.classList.contains('open')) {
-      renderWatchlistManagerModal();
-    }
+    if (watchlistBackdrop?.classList.contains('open')) renderWatchlistManagerModal();
     try {
-      await db.collection('user_settings').doc('unified_group_order_v1').set({
-        order: unifiedGroupOrder,
-        updatedAt: Date.now()
-      }, { merge: true });
+      await db.collection('user_settings').doc('unified_group_order_v1').set({ order: unifiedGroupOrder, updatedAt: Date.now() }, { merge: true });
     } catch (e) {
       console.warn('同步群組交叉排序失敗:', e);
     }
@@ -738,8 +729,7 @@ function initApp() {
     };
 
     if (symbolSelect) {
-      const optgroups = symbolSelect.querySelectorAll('optgroup');
-      optgroups.forEach(og => {
+      symbolSelect.querySelectorAll('optgroup').forEach(og => {
         if (og.dataset.customWl === '1' || og.id === 'fav-group') return;
         const grp = ensureGroup(og.label || '內建市場標的');
         const seen = seenInGroup.get(grp.id);
@@ -771,9 +761,7 @@ function initApp() {
     }
 
     builtinMarketGroups = orderedIds.map(id => groupsById.get(id));
-    if (unifiedGroupOrder.length) {
-      syncGroupArraysFromUnifiedList(getOrderedAllGroups());
-    }
+    if (unifiedGroupOrder.length) syncGroupArraysFromUnifiedList(getOrderedAllGroups());
   }
 
   function getAllGroupsIncludingBuiltin() { return getOrderedAllGroups(); }
@@ -837,9 +825,7 @@ function initApp() {
     if (!wlTargetGroupSelect) return;
     const grp = watchlistGroups.find(g => g.id === wlTargetGroupSelect.value) || watchlistGroups[0];
     const items = grp?.items || [];
-    if (pendingInsertAfterIndex !== null && (pendingInsertAfterIndex < 0 || pendingInsertAfterIndex >= items.length)) {
-      pendingInsertAfterIndex = null;
-    }
+    if (pendingInsertAfterIndex !== null && (pendingInsertAfterIndex < 0 || pendingInsertAfterIndex >= items.length)) pendingInsertAfterIndex = null;
     if (wlInsertAfterSelect) {
       wlInsertAfterSelect.innerHTML = '';
       const endOpt = document.createElement('option');
@@ -1054,34 +1040,22 @@ function initApp() {
     orderedGroups.forEach((grp, allIdx) => {
       if (grp.isBuiltin) {
         const bGrp = builtinMarketGroups.find(g => g.id === grp.id) || grp;
-        const builtinCard = document.createElement('div');
-        builtinCard.className = 'wl-group-card';
-        const bHead = document.createElement('div');
-        bHead.className = 'wl-group-head';
-        const bTitle = document.createElement('div');
-        bTitle.className = 'wl-group-title';
-        bTitle.textContent = `${bGrp.name}（固定內建 · ${(bGrp.items || []).length}）`;
-        const bActions = document.createElement('div');
-        bActions.className = 'wl-group-actions';
+        const builtinCard = document.createElement('div'); builtinCard.className = 'wl-group-card';
+        const bHead = document.createElement('div'); bHead.className = 'wl-group-head';
+        const bTitle = document.createElement('div'); bTitle.className = 'wl-group-title'; bTitle.textContent = `${bGrp.name}（固定內建 · ${(bGrp.items || []).length}）`;
+        const bActions = document.createElement('div'); bActions.className = 'wl-group-actions';
 
-        const bUpBtn = document.createElement('button');
-        bUpBtn.className = 'wl-mini-btn'; bUpBtn.textContent = '↑ 群組前移'; bUpBtn.disabled = allIdx === 0;
+        const bUpBtn = document.createElement('button'); bUpBtn.className = 'wl-mini-btn'; bUpBtn.textContent = '↑ 群組前移'; bUpBtn.disabled = allIdx === 0;
         bUpBtn.onclick = async () => { const next = [...orderedGroups]; [next[allIdx - 1], next[allIdx]] = [next[allIdx], next[allIdx - 1]]; await saveUnifiedGroupOrder(next); };
 
-        const bDownBtn = document.createElement('button');
-        bDownBtn.className = 'wl-mini-btn'; bDownBtn.textContent = '↓ 群組後移'; bDownBtn.disabled = allIdx === orderedGroups.length - 1;
+        const bDownBtn = document.createElement('button'); bDownBtn.className = 'wl-mini-btn'; bDownBtn.textContent = '↓ 群組後移'; bDownBtn.disabled = allIdx === orderedGroups.length - 1;
         bDownBtn.onclick = async () => { const next = [...orderedGroups]; [next[allIdx + 1], next[allIdx]] = [next[allIdx], next[allIdx + 1]]; await saveUnifiedGroupOrder(next); };
 
-        const bSwitchBtn = document.createElement('button');
-        bSwitchBtn.className = 'wl-mini-btn'; bSwitchBtn.textContent = '▶ 切至此群組第1檔';
+        const bSwitchBtn = document.createElement('button'); bSwitchBtn.className = 'wl-mini-btn'; bSwitchBtn.textContent = '▶ 切至此群組第1檔';
         bSwitchBtn.onclick = () => { watchlistBackdrop.classList.remove('open'); switchToGroupFirstStock(bGrp.id); };
 
-        bActions.append(bUpBtn, bDownBtn, bSwitchBtn);
-        bHead.append(bTitle, bActions);
-        builtinCard.appendChild(bHead);
-
-        const bItemsWrap = document.createElement('div');
-        bItemsWrap.className = 'wl-items';
+        bActions.append(bUpBtn, bDownBtn, bSwitchBtn); bHead.append(bTitle, bActions); builtinCard.appendChild(bHead);
+        const bItemsWrap = document.createElement('div'); bItemsWrap.className = 'wl-items';
         (bGrp.items || []).forEach((it, iIdx) => {
           const row = document.createElement('div'); row.className = 'wl-item-row';
           const left = document.createElement('div'); left.className = 'wl-item-left';
@@ -1090,8 +1064,7 @@ function initApp() {
           const nameSpan = document.createElement('span'); nameSpan.className = 'wl-name-text'; nameSpan.textContent = it.label || it.symbol;
           left.append(badge, nameSpan); row.appendChild(left); bItemsWrap.appendChild(row);
         });
-        builtinCard.appendChild(bItemsWrap);
-        wlGroupsContainer.appendChild(builtinCard);
+        builtinCard.appendChild(bItemsWrap); wlGroupsContainer.appendChild(builtinCard);
         return;
       }
 
@@ -1118,15 +1091,13 @@ function initApp() {
       btnDelGrp.onclick = async () => {
         if (!confirm(`確定要刪除整個「${wGrp.name}」族群及其內部清單嗎？`)) return;
         if (gIdx !== -1) watchlistGroups.splice(gIdx, 1);
-        unifiedGroupOrder = unifiedGroupOrder.filter(id => id !== wGrp.id);
-        saveLocalUnifiedOrder();
+        unifiedGroupOrder = unifiedGroupOrder.filter(id => id !== wGrp.id); saveLocalUnifiedOrder();
         if (watchlistGroups.length === 0) {
           const fallbackGrp = { id: 'grp_' + Date.now(), name: '預設自選', items: [] };
           watchlistGroups.push(fallbackGrp); unifiedGroupOrder.push(fallbackGrp.id); saveLocalUnifiedOrder();
         }
         if (activeGroupId === wGrp.id) activeGroupId = getFallbackBuiltinGroupId();
-        pendingInsertAfterIndex = null;
-        await saveWatchlistGroups();
+        pendingInsertAfterIndex = null; await saveWatchlistGroups();
       };
 
       actions.append(btnSwitchGrp, btnUpGrp, btnDownGrp, btnRenameGrp, btnDelGrp);
@@ -1153,9 +1124,7 @@ function initApp() {
             if (nextLabel === null) return;
             it.label = nextLabel.trim() || it.symbol;
             if (normalizeSymbolCode(currentSymbol) === normalizeSymbolCode(it.symbol)) {
-              currentName = it.label;
-              if (lastCandles.length) updateLegends(lastCandles.at(-1));
-              updateStatusText();
+              currentName = it.label; if (lastCandles.length) updateLegends(lastCandles.at(-1)); updateStatusText();
             }
             await saveWatchlistGroups();
           };
@@ -1193,9 +1162,7 @@ function initApp() {
             if (nextLabel === null) return;
             it.label = nextLabel.trim() || it.symbol;
             if (normalizeSymbolCode(currentSymbol) === normalizeSymbolCode(it.symbol)) {
-              currentName = it.label;
-              if (lastCandles.length) updateLegends(lastCandles.at(-1));
-              updateStatusText();
+              currentName = it.label; if (lastCandles.length) updateLegends(lastCandles.at(-1)); updateStatusText();
             }
             await saveWatchlistGroups();
           };
@@ -1210,10 +1177,8 @@ function initApp() {
             moveSelect.onchange = async () => {
               const dest = watchlistGroups.find(g => g.id === moveSelect.value);
               if (!dest || dest.id === wGrp.id) return;
-              const [moved] = wGrp.items.splice(iIdx, 1);
-              dest.items.push(moved);
-              pendingInsertAfterIndex = null;
-              await saveWatchlistGroups();
+              const [moved] = wGrp.items.splice(iIdx, 1); dest.items.push(moved);
+              pendingInsertAfterIndex = null; await saveWatchlistGroups();
             };
             btns.appendChild(moveSelect);
           }
@@ -1514,16 +1479,29 @@ function initApp() {
   }
 
   function getMeasureLabelPoint(shape) {
-    if (shape.labelPos && shape.labelPos.price != null) return shape.labelPos;
-    const midLogical = ((shape.p1?.logical ?? 0) + (shape.p2?.logical ?? 0)) / 2;
-    const midPrice = (((shape.p1?.price ?? 0) + (shape.p2?.price ?? 0)) / 2);
-    return { logical: Number(midLogical.toFixed(3)), time: logicalToTime(midLogical), price: Number(midPrice.toFixed(2)) };
+    const p1Px = pointToPixel(shape?.p1);
+    const p2Px = pointToPixel(shape?.p2);
+    if (p1Px && p2Px) {
+      const midX = (p1Px.x + p2Px.x) / 2;
+      const midY = (p1Px.y + p2Px.y) / 2;
+      const snappedMid = pixelToPoint(midX, midY);
+      if (snappedMid) return snappedMid;
+    }
+    const midLogical = ((shape?.p1?.logical ?? 0) + (shape?.p2?.logical ?? 0)) / 2;
+    const midPrice = (((shape?.p1?.price ?? 0) + (shape?.p2?.price ?? 0)) / 2);
+    return {
+      logical: Number(midLogical.toFixed(3)),
+      time: logicalToTime(midLogical),
+      price: Number(midPrice.toFixed(2))
+    };
   }
 
   function getMeasureLabelBoxRect(shape) {
     if (shape?.labelHidden) return null;
-    const lp = pointToPixel(getMeasureLabelPoint(shape));
-    if (!lp) return null;
+    const p1Px = pointToPixel(shape?.p1);
+    const p2Px = pointToPixel(shape?.p2);
+    if (!p1Px || !p2Px) return null;
+
     const stats = calcStartToTargetStats(shape.p1, shape.p2);
     const summaryLabel = `${stats.pctDisplay} | 差 ${stats.diffStr}`;
     drawCtx.save();
@@ -1531,11 +1509,22 @@ function initApp() {
     const padX = 6, h = 17;
     const w = drawCtx.measureText(summaryLabel).width + padX * 2;
     const plotW = Math.max(20, chartContainer.clientWidth - getPriceScaleWidth());
-    const minDrawX = 2;
-    const maxDrawX = Math.max(minDrawX, plotW - w - 2);
-    const clampedDrawX = Math.max(minDrawX, Math.min(maxDrawX, lp.x - w / 2));
+    const plotH = Math.max(20, chartContainer.clientHeight);
+
+    let rawX = (p1Px.x + p2Px.x) / 2;
+    let rawY = (p1Px.y + p2Px.y) / 2;
+    if (shape?.labelPos && shape.labelPos.price != null) {
+      const customPx = pointToPixel(shape.labelPos);
+      if (customPx && customPx.x >= 0 && customPx.x <= plotW && customPx.y >= 0 && customPx.y <= plotH) {
+        rawX = customPx.x;
+        rawY = customPx.y;
+      }
+    }
+
+    const centerX = Math.max(w / 2 + 4, Math.min(plotW - w / 2 - 4, rawX));
+    const centerY = Math.max(h / 2 + 4, Math.min(plotH - h / 2 - 4, rawY));
     drawCtx.restore();
-    return { x: clampedDrawX, y: lp.y - h / 2, w, h, centerX: clampedDrawX + w / 2, centerY: lp.y, text: summaryLabel };
+    return { x: centerX - w / 2, y: centerY - h / 2, w, h, centerX, centerY, text: summaryLabel };
   }
 
   function openCreateNoteModal(p1, p2) {
@@ -1632,11 +1621,14 @@ function initApp() {
 
   function estimateBarsForDuration(candles, durationSec, fallbackBars) {
     if (!candles || candles.length < 2) return fallbackBars;
-    const lastTime = candles[candles.length - 1].time;
-    const targetStartTime = lastTime - durationSec;
+    const lastSec = toUnixSec(candles[candles.length - 1].time);
+    const firstSec = toUnixSec(candles[0].time);
+    if (lastSec == null || firstSec == null) return fallbackBars;
+    const targetStartTime = lastSec - durationSec;
     let foundIdx = 0;
     for (let i = candles.length - 1; i >= 0; i--) {
-      if (candles[i].time <= targetStartTime) { foundIdx = i; break; }
+      const tSec = toUnixSec(candles[i].time);
+      if (tSec != null && tSec <= targetStartTime) { foundIdx = i; break; }
     }
     const spanBars = candles.length - 1 - foundIdx;
     return spanBars > 0 ? Math.max(15, spanBars) : fallbackBars;
@@ -1661,13 +1653,22 @@ function initApp() {
 
   function findClosestBarIndexByTime(candles, targetTime) {
     if (!candles || !candles.length) return 0;
+    const targetSec = toUnixSec(targetTime);
+    if (targetSec == null) return 0;
     let lo = 0, hi = candles.length - 1;
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
-      if (candles[mid].time < targetTime) lo = mid + 1;
+      const midSec = toUnixSec(candles[mid].time);
+      if (midSec == null || midSec < targetSec) lo = mid + 1;
       else hi = mid;
     }
-    if (lo > 0 && Math.abs(candles[lo - 1].time - targetTime) <= Math.abs(candles[lo].time - targetTime)) return lo - 1;
+    if (lo > 0) {
+      const prevSec = toUnixSec(candles[lo - 1].time);
+      const curSec = toUnixSec(candles[lo].time);
+      if (prevSec != null && curSec != null && Math.abs(prevSec - targetSec) <= Math.abs(curSec - targetSec)) {
+        return lo - 1;
+      }
+    }
     return lo;
   }
 
@@ -1973,12 +1974,10 @@ function initApp() {
     if (!point || !lastCandles.length) return null;
     const ts = chart.timeScale();
     let idx = -1;
-    if (time != null) idx = lastCandles.findIndex(c => c.time === time);
+    if (time != null) idx = findCandleIndexByTime(time);
     if (idx === -1 && point.x != null) {
       const log = ts.coordinateToLogical(point.x);
-      if (log !== null && !Number.isNaN(log)) {
-        idx = Math.max(0, Math.min(lastCandles.length - 1, Math.round(log)));
-      }
+      if (log !== null && !Number.isNaN(log)) idx = Math.max(0, Math.min(lastCandles.length - 1, Math.round(log)));
     }
 
     const rawPrice = candleSeries.coordinateToPrice(point.y);
@@ -2002,10 +2001,7 @@ function initApp() {
           if (dist <= snapPxTol && dist < bestDist) { bestDist = dist; best = cand; }
         }
       });
-      if (best) {
-        snappedPrice = Number(Number(best.val).toFixed(2));
-        snapLabel = best.key;
-      }
+      if (best) { snappedPrice = Number(Number(best.val).toFixed(2)); snapLabel = best.key; }
     }
 
     const rawLogical = point.x != null ? ts.coordinateToLogical(point.x) : null;
@@ -2215,22 +2211,88 @@ function initApp() {
     if (!isPaneResizing) syncAllChartSizes();
   }).observe(chartsWrapper);
 
+  function findCandleIndexByTime(time) {
+    if (!lastCandles.length || time == null) return -1;
+    const exactIdx = lastCandles.findIndex(c => c.time === time);
+    if (exactIdx !== -1) return exactIdx;
+    const targetSec = toUnixSec(time);
+    if (targetSec == null) return -1;
+    const exactSecIdx = lastCandles.findIndex(c => toUnixSec(c.time) === targetSec);
+    if (exactSecIdx !== -1) return exactSecIdx;
+    return findClosestBarIndexByTime(lastCandles, targetSec);
+  }
+
   function logicalToTime(logical) {
-    if (!lastCandles.length || logical == null) return null;
-    const idx = Math.max(0, Math.min(lastCandles.length - 1, Math.round(logical)));
+    if (!lastCandles.length || logical == null || Number.isNaN(Number(logical))) return null;
+    const idx = Math.max(0, Math.min(lastCandles.length - 1, Math.round(Number(logical))));
     return lastCandles[idx]?.time ?? null;
+  }
+
+  function resolveEffectiveLogical(pt) {
+    if (!pt) return null;
+    if (pt.time != null && lastCandles.length) {
+      const idx = findCandleIndexByTime(pt.time);
+      if (idx !== -1) {
+        const ptSec = toUnixSec(pt.time);
+        const baseSec = toUnixSec(lastCandles[idx]?.time);
+        const nextSec = toUnixSec(lastCandles[idx + 1]?.time);
+        if (ptSec != null && baseSec != null && nextSec != null && nextSec > baseSec && ptSec > baseSec && ptSec < nextSec) {
+          const frac = (ptSec - baseSec) / (nextSec - baseSec);
+          return Number((idx + frac).toFixed(3));
+        }
+        return idx;
+      }
+    }
+    if (pt.logical != null && !Number.isNaN(Number(pt.logical))) {
+      return Number(Number(pt.logical).toFixed(3));
+    }
+    return null;
+  }
+
+  function syncPointsWithCandles() {
+    if (!lastCandles.length) return;
+    const syncPt = pt => {
+      if (!pt) return pt;
+      if (pt.time != null) {
+        const idx = findCandleIndexByTime(pt.time);
+        if (idx !== -1) {
+          const eff = resolveEffectiveLogical(pt);
+          return { ...pt, logical: eff !== null ? eff : idx };
+        }
+      }
+      if (pt.logical != null && !Number.isNaN(Number(pt.logical))) {
+        const clampedIdx = Math.max(0, Math.min(lastCandles.length - 1, Math.round(Number(pt.logical))));
+        return { ...pt, time: lastCandles[clampedIdx]?.time ?? pt.time };
+      }
+      return pt;
+    };
+    cloudShapes.forEach(s => {
+      if (s.p1) s.p1 = syncPt(s.p1);
+      if (s.p2) s.p2 = syncPt(s.p2);
+      if (s.labelPos) s.labelPos = syncPt(s.labelPos);
+      if (s.p1LabelPos) s.p1LabelPos = syncPt(s.p1LabelPos);
+      if (s.p2LabelPos) s.p2LabelPos = syncPt(s.p2LabelPos);
+      if (s.midPricePos) s.midPricePos = syncPt(s.midPricePos);
+      if (Array.isArray(s.ratioConfigs)) {
+        s.ratioConfigs.forEach(cfg => {
+          if (cfg?.labelPos) cfg.labelPos = syncPt(cfg.labelPos);
+        });
+      }
+    });
+    ['high', 'low', 'current'].forEach(k => {
+      if (markerLabelsState?.[k]?.pos) {
+        markerLabelsState[k].pos = syncPt(markerLabelsState[k].pos);
+      }
+    });
   }
 
   function pointToPixel(pt) {
     if (!pt || !lastCandles.length) return null;
     const ts = chart.timeScale();
+    const effLogical = resolveEffectiveLogical(pt);
     let x = null;
-    if (pt.logical != null && !Number.isNaN(Number(pt.logical))) {
-      x = ts.logicalToCoordinate(Number(pt.logical));
-    }
-    if ((x === null || x === undefined) && pt.time != null) {
-      const idx = lastCandles.findIndex(c => c.time === pt.time);
-      if (idx !== -1) x = ts.logicalToCoordinate(idx);
+    if (effLogical !== null && !Number.isNaN(effLogical)) {
+      x = ts.logicalToCoordinate(effLogical);
     }
     const y = candleSeries.priceToCoordinate(Number(pt.price));
     if (x === null || x === undefined || Number.isNaN(x) || y === null || y === undefined || Number.isNaN(y)) return null;
@@ -2579,9 +2641,9 @@ function initApp() {
         });
         const stats = calcStartToTargetStats(shape.p1, shape.p2);
         const summaryLabel = `${stats.pctDisplay} | 差 ${stats.diffStr}`;
-        const labelPt = pointToPixel(getMeasureLabelPoint(shape));
-        if (labelPt && !shape.labelHidden) {
-          drawTag(summaryLabel, labelPt.x, labelPt.y, color, 'center', true, isShapeHighlighted || hlSubParts.has('measureLabel'));
+        const labelBox = getMeasureLabelBoxRect(shape);
+        if (labelBox) {
+          drawTag(summaryLabel, labelBox.centerX, labelBox.centerY, color, 'center', true, isShapeHighlighted || hlSubParts.has('measureLabel'));
         }
         getShapePriceLabelBoxes(shape).forEach(b => {
           drawTag(b.text, b.rect.centerX, b.rect.centerY, color, 'center', true, isShapeHighlighted || hlSubParts.has(b.subPart));
@@ -2774,6 +2836,7 @@ function initApp() {
   }
 
   function renderDrawings() {
+    syncPointsWithCandles();
     const w = chartContainer.clientWidth;
     const h = chartContainer.clientHeight;
     drawCtx.clearRect(0, 0, w, h);
@@ -2806,7 +2869,7 @@ function initApp() {
         drawSingleShape({
           type: tool, p1: pendingPoint, p2: hoverPoint,
           color: getActiveColor(), lineWidth: getActiveLineWidth(), ratios: getRatios(),
-          p1LabelHidden: true, p2LabelHidden: true, showMidPrice: false
+          p1LabelHidden: true, p2LabelHidden: true, labelHidden: false, showMidPrice: false
         }, true, {});
       }
     }
@@ -2969,14 +3032,10 @@ function initApp() {
     [chart, volChart, subChart].forEach(c => c.applyOptions({ handleScroll: true, handleScale: true }));
 
     if (finishedDrag.moved) {
-      if (finishedDrag.origSnapshot) {
-        undoStack.push(finishedDrag.origSnapshot);
-        if (undoStack.length > 30) undoStack.shift();
-      }
+      if (finishedDrag.origSnapshot) { undoStack.push(finishedDrag.origSnapshot); if (undoStack.length > 30) undoStack.shift(); }
       suppressNextClick = true;
       setTimeout(() => { suppressNextClick = false; }, 60);
-      renderDrawingsList();
-      updateStatusText();
+      renderDrawingsList(); updateStatusText();
       await persistCurrentDrawingsAndLabels();
     }
   });
@@ -3113,7 +3172,7 @@ function initApp() {
       const copy = JSON.parse(JSON.stringify(item)); copy.interval = currentInterval;
       if (subPart === 'p1Label') { copy.p1LabelHidden = false; return copy; }
       if (subPart === 'p2Label') { copy.p2LabelHidden = false; return copy; }
-      if (subPart === 'measureLabel') { copy.labelHidden = false; return copy; }
+      if (subPart === 'measureLabel') { copy.labelHidden = false; delete copy.labelPos; return copy; }
       if (subPart === 'midPrice') { copy.showMidPrice = true; return copy; }
       if (subPart === 'midLine') { copy.showMidLine = true; return copy; }
       if (subPart === 'ratioLabel' && ratioIdx != null) { ensureRectRatioConfigs(copy); if (copy.ratioConfigs[ratioIdx]) copy.ratioConfigs[ratioIdx].showLabel = true; return copy; }
@@ -3124,7 +3183,7 @@ function initApp() {
         copy.ratioConfigs.forEach(cfg => { cfg.showLine = true; cfg.showLabel = true; });
       } else if (copy.type === 'trend' || copy.type === 'ray' || copy.type === 'measure') {
         copy.p1LabelHidden = false; copy.p2LabelHidden = false;
-        if (copy.type === 'measure') copy.labelHidden = false;
+        if (copy.type === 'measure') { copy.labelHidden = false; delete copy.labelPos; }
       }
       return copy;
     });
@@ -3178,7 +3237,7 @@ function initApp() {
         items.push({ kind: 'shape', markerKey: null, index, subPart: 'p1Label', ratioIdx: null, item });
         items.push({ kind: 'shape', markerKey: null, index, subPart: 'p2Label', ratioIdx: null, item });
       }
-      if (item.type === 'measure' && !item.labelHidden) {
+      if (item.type === 'measure') {
         items.push({ kind: 'shape', markerKey: null, index, subPart: 'measureLabel', ratioIdx: null, item });
       }
       if (item.type === 'box') {
@@ -3217,6 +3276,7 @@ function initApp() {
       let isHiddenValue = false;
       if (subPart === 'p1Label') isHiddenValue = Boolean(item?.p1LabelHidden);
       else if (subPart === 'p2Label') isHiddenValue = Boolean(item?.p2LabelHidden);
+      else if (subPart === 'measureLabel') isHiddenValue = Boolean(item?.labelHidden);
       else if (subPart === 'midPrice') isHiddenValue = !hasBoxMidPrice(item);
       else if (subPart === 'ratioLabel' && ratioIdx != null) isHiddenValue = !(item?.ratioConfigs?.[ratioIdx]?.showLabel);
 
@@ -3227,7 +3287,7 @@ function initApp() {
         const cfgs = Array.isArray(item.ratioConfigs) ? item.ratioConfigs : [];
         hasHiddenRatioPart = Boolean(item.p1LabelHidden) || Boolean(item.p2LabelHidden) || ratios.some((_, rIdx) => cfgs[rIdx]?.showLine === false || !cfgs[rIdx]?.showLabel);
       } else if (!subPart && (item?.type === 'trend' || item?.type === 'ray' || item?.type === 'measure')) {
-        hasHiddenRatioPart = Boolean(item.p1LabelHidden) || Boolean(item.p2LabelHidden);
+        hasHiddenRatioPart = Boolean(item.p1LabelHidden) || Boolean(item.p2LabelHidden) || (item?.type === 'measure' && Boolean(item.labelHidden));
       }
 
       const callValBtnHtml = isHiddenValue
@@ -3266,6 +3326,7 @@ function initApp() {
           const s = cloudShapes[t.index];
           if (t.subPart === 'p1Label' && s?.p1LabelHidden) await restoreShapePartValue(t.index, 'p1Label');
           else if (t.subPart === 'p2Label' && s?.p2LabelHidden) await restoreShapePartValue(t.index, 'p2Label');
+          else if (t.subPart === 'measureLabel' && s?.labelHidden) await restoreShapePartValue(t.index, 'measureLabel');
           else if (t.subPart === 'midPrice' && !hasBoxMidPrice(s)) await restoreShapePartValue(t.index, 'midPrice');
           else if (t.subPart === 'ratioLabel' && t.ratioIdx != null && !(s?.ratioConfigs?.[t.ratioIdx]?.showLabel)) await restoreShapePartValue(t.index, 'ratioLabel', t.ratioIdx);
         }
@@ -3376,7 +3437,9 @@ function initApp() {
   });
 
   const fmtTime = t => {
-    const d = new Date(t * 1000), ymd = formatYmd(t);
+    const sec = toUnixSec(t);
+    if (sec == null) return String(t ?? '');
+    const d = new Date(sec * 1000), ymd = formatYmd(sec);
     if (currentInterval === '1mo') return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}`;
     return currentInterval === '60m' ? `${ymd} ${String(d.getHours()).padStart(2, '0')}:00` : ymd;
   };
@@ -3440,6 +3503,7 @@ function initApp() {
 
   function renderAllSeries(candles, fitView = false) {
     indicators = window.MarketAPI.computeIndicators(candles);
+    syncPointsWithCandles();
     candleSeries.setData(candles.map(d => { const clr = getCandleColor(d); return { ...d, color: clr, borderColor: clr, wickColor: clr }; }));
     deductSeries.setData(candles.map(d => ({ time: d.time, value: 0 })));
     volumeSeries.setData(candles.map(d => ({ time: d.time, value: d.volume, color: getVolColor(d) })));
@@ -3466,7 +3530,7 @@ function initApp() {
 
   chart.subscribeCrosshairMove(p => {
     if (p.time && lastCandles.length) {
-      const idx = lastCandles.findIndex(c => c.time === p.time);
+      const idx = findCandleIndexByTime(p.time);
       if (idx !== -1) keyboardBarIndex = idx;
     }
     const snapped = p.point ? resolveSnappedPoint(p.point, p.time) : null;
@@ -3495,7 +3559,7 @@ function initApp() {
     }
     if (syncingCross) return;
     syncingCross = true;
-    const bar = p.time ? lastCandles.find(c => c.time === p.time) : null;
+    const bar = p.time ? lastCandles.find(c => c.time === p.time || toUnixSec(c.time) === toUnixSec(p.time)) : null;
     if (bar) {
       if (snapped?.snapLabel && p.point) chart.setCrosshairPosition(snapped.price, bar.time, candleSeries);
       updateLegends(bar); updateSubLegend(bar.time);
@@ -3514,20 +3578,20 @@ function initApp() {
   });
 
   volChart.subscribeCrosshairMove(p => {
-    if (p.time && lastCandles.length) { const idx = lastCandles.findIndex(c => c.time === p.time); if (idx !== -1) keyboardBarIndex = idx; }
+    if (p.time && lastCandles.length) { const idx = findCandleIndexByTime(p.time); if (idx !== -1) keyboardBarIndex = idx; }
     if (syncingCross) return;
     syncingCross = true;
-    const bar = p.time ? lastCandles.find(c => c.time === p.time) : null;
+    const bar = p.time ? lastCandles.find(c => c.time === p.time || toUnixSec(c.time) === toUnixSec(p.time)) : null;
     if (bar) { activeSnapLabel = ''; updateLegends(bar); updateSubLegend(bar.time); chart.setCrosshairPosition(bar.close, p.time, candleSeries); }
     else { chart.clearCrosshairPosition(); if (lastCandles.length) { updateLegends(lastCandles.at(-1)); updateSubLegend(lastCandles.at(-1).time); } }
     syncingCross = false;
   });
 
   subChart.subscribeCrosshairMove(p => {
-    if (p.time && lastCandles.length) { const idx = lastCandles.findIndex(c => c.time === p.time); if (idx !== -1) keyboardBarIndex = idx; }
+    if (p.time && lastCandles.length) { const idx = findCandleIndexByTime(p.time); if (idx !== -1) keyboardBarIndex = idx; }
     if (syncingCross) return;
     syncingCross = true;
-    const bar = p.time ? lastCandles.find(c => c.time === p.time) : null;
+    const bar = p.time ? lastCandles.find(c => c.time === p.time || toUnixSec(c.time) === toUnixSec(p.time)) : null;
     if (bar) { activeSnapLabel = ''; updateLegends(bar); updateSubLegend(bar.time); chart.setCrosshairPosition(bar.close, p.time, candleSeries); volChart.setCrosshairPosition(bar.volume, p.time, volumeSeries); }
     else { chart.clearCrosshairPosition(); volChart.clearCrosshairPosition(); if (lastCandles.length) { updateLegends(lastCandles.at(-1)); updateSubLegend(lastCandles.at(-1).time); } }
     syncingCross = false;
@@ -3594,6 +3658,7 @@ function initApp() {
       const normalized = normalizeRawDrawings(doc.exists ? doc.data() : {}, intv);
       cloudLines = normalized.lines; cloudShapes = normalized.shapes;
       markerLabelsState = { ...getDefaultMarkerLabels(), ...normalized.markerLabels };
+      syncPointsWithCandles();
       cloudLines.forEach(item => priceLines.push(createSolidPriceLine(item, false)));
 
       if (selectedTarget) {
