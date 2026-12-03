@@ -129,7 +129,7 @@ window.MarketAPI = {
       } catch (e) {}
     }
 
-    try {
+try {
       const sUrl = `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(cleanSym)}&lang=zh-Hant-TW®ion=TW"esCount=3`;
       const res = await this.fetchWithTimeout(this.worker + encodeURIComponent(sUrl));
       if (res.ok) {
@@ -143,7 +143,7 @@ window.MarketAPI = {
         }
       }
     } catch (e) {}
-
+    
     return '';
   },
 
