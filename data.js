@@ -62,66 +62,112 @@ window.MarketAPI = {
     }
   },
 
-  async lookupSymbolName(rawSym, selectEl, favMap) {
-    const cleanRaw = String(rawSym || '').trim().toUpperCase();
-    if (!cleanRaw) return '';
+  getTwCandidates(rawSym) {
+    const clean = String(rawSym || '').trim().toUpperCase();
+    if (!clean) return [];
+    const codeOnly = clean.replace(/\.(TWO|TW)$/i, '');
+    if (/^[0-9]{4,6}[A-Z]?$/.test(codeOnly)) {
+      if (clean.endsWith('.TWO')) return [`${codeOnly}.TWO`, `${codeOnly}.TW`];
+      if (clean.endsWith('.TW')) return [`${codeOnly}.TW`, `${codeOnly}.TWO`];
+      return [`${codeOnly}.TW`, `${codeOnly}.TWO`];
+    }
+    return [clean];
+  },
 
-    const candidates = /^[0-9]{4,6}[A-Z]?$/.test(cleanRaw)
-      ? [`${cleanRaw}.TW`, `${cleanRaw}.TWO`]
-      : [cleanRaw];
+  async resolveActiveSymbol(rawSym, intv = '1d') {
+    const clean = String(rawSym || '').trim().toUpperCase();
+    if (!clean) return '';
+    if (clean.endsWith('USDT')) return clean;
 
-    for (const sym of candidates) {
-      if (this.nameCache[sym]) {
-        return this.nameCache[sym];
-      }
-      if (selectEl) {
-        const opt = [...selectEl.options].find(o => o.value === sym);
-        if (opt) {
-          const name = opt.textContent.replace(/^⭐\s*/, '').split(' (')[0].trim();
-          this.nameCache[sym] = name;
-          return name;
-        }
-      }
-      if (favMap && favMap[sym] && favMap[sym] !== sym) {
-        this.nameCache[sym] = favMap[sym];
-        return favMap[sym];
+    const candidates = this.getTwCandidates(clean);
+    if (candidates.length === 1) return candidates[0];
+
+    for (const cSym of candidates) {
+      const data = await this.queryYahoo(cSym, intv, '1mo');
+      if (Array.isArray(data) && data.length > 0) {
+        return cSym;
       }
     }
+    return candidates[0];
+  },
 
-    for (const sym of candidates) {
-      if (sym.endsWith('.TW') || sym.endsWith('.TWO')) {
-        try {
-          const twUrl = `https://tw.stock.yahoo.com/quote/${encodeURIComponent(sym)}`;
-          const res = await this.fetchWithTimeout(this.worker + encodeURIComponent(twUrl));
-          if (res.ok) {
-            const html = await res.text();
-            const titleMatch = html.match(/<title[^>]*>([^<(（]+)/i);
-            if (titleMatch && titleMatch[1]) {
-              const cleaned = titleMatch[1].trim();
-              if (cleaned && cleaned !== 'Yahoo奇摩股市') {
-                this.nameCache[sym] = cleaned;
-                return cleaned;
-              }
+  async lookupNameForSingleSymbol(sym, selectEl, favMap) {
+    const cleanSym = String(sym || '').trim().toUpperCase();
+    if (!cleanSym) return '';
+
+    if (this.nameCache[cleanSym]) {
+      return this.nameCache[cleanSym];
+    }
+    if (selectEl) {
+      const opt = [...selectEl.options].find(o => String(o.value || '').trim().toUpperCase() === cleanSym);
+      if (opt) {
+        const name = opt.textContent.replace(/^⭐\s*/, '').split(' (')[0].trim();
+        this.nameCache[cleanSym] = name;
+        return name;
+      }
+    }
+    if (favMap && favMap[cleanSym] && favMap[cleanSym] !== cleanSym) {
+      this.nameCache[cleanSym] = favMap[cleanSym];
+      return favMap[cleanSym];
+    }
+
+    if (cleanSym.endsWith('.TW') || cleanSym.endsWith('.TWO')) {
+      try {
+        const twUrl = `https://tw.stock.yahoo.com/quote/${encodeURIComponent(cleanSym)}`;
+        const res = await this.fetchWithTimeout(this.worker + encodeURIComponent(twUrl));
+        if (res.ok) {
+          const html = await res.text();
+          const titleMatch = html.match(/<title[^>]*>([^<(（]+)/i);
+          if (titleMatch && titleMatch[1]) {
+            const cleaned = titleMatch[1].trim();
+            if (cleaned && cleaned !== 'Yahoo奇摩股市') {
+              this.nameCache[cleanSym] = cleaned;
+              return cleaned;
             }
           }
-        } catch (e) {}
-      }
-    }
-
-    for (const sym of candidates) {
-      try {
-        const sUrl = 'https://' + 'query1.finance.yahoo' + `.com/v1/finance/search?q=${encodeURIComponent(sym)}&lang=zh-Hant-TW®ion=TW"esCount=1`;
-        const res = await this.fetchWithTimeout(this.worker + encodeURIComponent(sUrl));
-        const q = (await res.json()).quotes?.at(0);
-        const foundName = q?.shortname || q?.longname;
-        if (foundName) {
-          this.nameCache[sym] = foundName;
-          return foundName;
         }
       } catch (e) {}
     }
 
+    try {
+      const sUrl = `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(cleanSym)}&lang=zh-Hant-TW®ion=TW"esCount=3`;
+      const res = await this.fetchWithTimeout(this.worker + encodeURIComponent(sUrl));
+      if (res.ok) {
+        const data = await res.json();
+        const quotes = Array.isArray(data?.quotes) ? data.quotes : [];
+        const matched = quotes.find(q => String(q?.symbol || '').toUpperCase() === cleanSym) || quotes[0];
+        const foundName = matched?.shortname || matched?.longname;
+        if (foundName) {
+          this.nameCache[cleanSym] = foundName;
+          return foundName;
+        }
+      }
+    } catch (e) {}
+
     return '';
+  },
+
+  async lookupSymbolName(rawSym, selectEl, favMap) {
+    const cleanRaw = String(rawSym || '').trim().toUpperCase();
+    if (!cleanRaw) return '';
+
+    const codeOnly = cleanRaw.replace(/\.(TWO|TW)$/i, '');
+    if (/^[0-9]{4,6}[A-Z]?$/.test(codeOnly) && !cleanRaw.endsWith('.TW') && !cleanRaw.endsWith('.TWO')) {
+      const activeSym = await this.resolveActiveSymbol(codeOnly, '1d');
+      const ordered = activeSym.endsWith('.TWO')
+        ? [`${codeOnly}.TWO`, `${codeOnly}.TW`]
+        : [`${codeOnly}.TW`, `${codeOnly}.TWO`];
+      for (const sym of ordered) {
+        const found = await this.lookupNameForSingleSymbol(sym, selectEl, favMap);
+        if (found) {
+          this.nameCache[activeSym] = found;
+          return found;
+        }
+      }
+      return '';
+    }
+
+    return await this.lookupNameForSingleSymbol(cleanRaw, selectEl, favMap);
   },
 
   async fetchChineseName(sym, selectEl, favMap) {
@@ -150,7 +196,6 @@ window.MarketAPI = {
     const list = this.normalizeCandlesForInterval(rawList, intv);
     if (!list.length) throw new Error('empty');
 
-    // 以 meta.regularMarketPrice 同步最新報價，縮短盤中尚未寫入最後一根收盤的延遲
     if (!Number.isNaN(metaPrice) && metaPrice > 0) {
       const lastBar = list[list.length - 1];
       const roundedMeta = Number(metaPrice.toFixed(2));
@@ -249,11 +294,14 @@ window.MarketAPI = {
   },
 
   async fetchCandles(rawSym, intv, isIncremental = false) {
-    if (rawSym.endsWith('USDT')) {
+    const cleanSym = String(rawSym || '').trim().toUpperCase();
+    if (!cleanSym) throw new Error('請輸入股票代號');
+
+    if (cleanSym.endsWith('USDT')) {
       const bMap = { '60m': '1h', '1d': '1d', '1wk': '1w', '1mo': '1M' };
       const limit = isIncremental ? 10 : 1000;
       const res = await this.fetchWithTimeout(
-        `https://api.binance.com/api/v3/klines?symbol=${encodeURIComponent(rawSym)}&interval=${bMap[intv] || '1d'}&limit=${limit}&_=${Date.now()}`
+        `https://api.binance.com/api/v3/klines?symbol=${encodeURIComponent(cleanSym)}&interval=${bMap[intv] || '1d'}&limit=${limit}&_=${Date.now()}`
       );
       const mapped = (await res.json()).map(d => ({
         time: Number(d.at(0)) / 1000,
@@ -264,21 +312,23 @@ window.MarketAPI = {
         volume: Number(d.at(5))
       }));
       const normalized = this.normalizeCandlesForInterval(mapped, intv);
-      const withLive = await this.fetchLatestBinancePrice(rawSym, intv, normalized);
+      const withLive = await this.fetchLatestBinancePrice(cleanSym, intv, normalized);
       return {
-        sym: rawSym,
+        sym: cleanSym,
         data: withLive
       };
     }
 
-    const candidates = /^[0-9]{4,6}[A-Z]?$/.test(rawSym) ? [`${rawSym}.TW`, `${rawSym}.TWO`] : [rawSym];
+    const candidates = this.getTwCandidates(cleanSym);
     const quickRange = isIncremental ? (intv === '60m' ? '2d' : '1mo') : null;
 
     for (const cSym of candidates) {
       const data = await this.queryYahoo(cSym, intv, quickRange);
-      if (data) return { sym: cSym, data };
+      if (Array.isArray(data) && data.length > 0) {
+        return { sym: cSym, data };
+      }
     }
-    throw new Error(`查無 ${rawSym} 或連線逾時`);
+    throw new Error(`查無 ${cleanSym} 或連線逾時`);
   },
 
   computeIndicators(candles) {
