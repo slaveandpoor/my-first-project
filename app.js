@@ -3974,8 +3974,12 @@ function initApp() {
       startLiveRefresh(currentSymbol, currentInterval);
       statusBadge.style.color = '#4caf50'; updateStatusText();
 
-      const freshName = await window.MarketAPI.fetchChineseName(currentSymbol, symbolSelect, favMap);
-      currentName = matchedCustom?.item?.label || freshName || currentSymbol;
+      const requestedSym = currentSymbol;
+      const freshName = await window.MarketAPI.fetchChineseName(requestedSym, symbolSelect, favMap);
+      if (currentSymbol !== requestedSym) return;
+
+      const latestMatchedCustom = findWatchlistItem(currentSymbol);
+      currentName = latestMatchedCustom?.item?.label || freshName || currentSymbol;
       if (lastCandles.length) updateLegends(lastCandles[keyboardBarIndex >= 0 ? keyboardBarIndex : lastCandles.length - 1]);
     } catch (err) {
       statusBadge.style.color = '#ef5350'; statusBadge.textContent = `❌ ${err.message}`;
