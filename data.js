@@ -62,29 +62,49 @@ window.MarketAPI = {
     }
   },
 
-  async lookupSymbolName(rawSym, selectEl, favMap) {
+  async resolveTaiwanExchangeSymbol(rawSym) {
     const cleanRaw = String(rawSym || '').trim().toUpperCase();
     if (!cleanRaw) return '';
+    if (!/^[0-9]{4,6}[A-Z]?$/.test(cleanRaw)) return cleanRaw;
 
-    const candidates = /^[0-9]{4,6}[A-Z]?$/.test(cleanRaw)
-      ? [`${cleanRaw}.TWO`, `${cleanRaw}.TW`]
+    const candidates = [`${cleanRaw}.TWO`, `${cleanRaw}.TW`];
+    for (const cSym of candidates) {
+      const data = await this.queryYahoo(cSym, '1d', '5d');
+      if (Array.isArray(data) && data.length > 0) {
+        return cSym;
+      }
+    }
+    return `${cleanRaw}.TW`;
+  },
+
+  async lookupSymbolNameWithMeta(rawSym, selectEl, favMap) {
+    const cleanRaw = String(rawSym || '').trim().toUpperCase();
+    if (!cleanRaw) return { symbol: '', name: '' };
+
+    const isCodeOnly = /^[0-9]{4,6}[A-Z]?$/.test(cleanRaw);
+    let resolvedSymbol = isCodeOnly
+      ? await this.resolveTaiwanExchangeSymbol(cleanRaw)
+      : cleanRaw;
+
+    const candidates = isCodeOnly
+      ? Array.from(new Set([resolvedSymbol, `${cleanRaw}.TWO`, `${cleanRaw}.TW`]))
       : [cleanRaw];
 
     for (const sym of candidates) {
       if (this.nameCache[sym]) {
-        return this.nameCache[sym];
+        return { symbol: sym, name: this.nameCache[sym] };
       }
       if (selectEl) {
         const opt = [...selectEl.options].find(o => o.value === sym);
         if (opt) {
           const name = opt.textContent.replace(/^⭐\s*/, '').split(' (')[0].trim();
           this.nameCache[sym] = name;
-          return name;
+          return { symbol: sym, name };
         }
       }
       if (favMap && favMap[sym] && favMap[sym] !== sym) {
         this.nameCache[sym] = favMap[sym];
-        return favMap[sym];
+        return { symbol: sym, name: favMap[sym] };
       }
     }
 
@@ -100,7 +120,7 @@ window.MarketAPI = {
               const cleaned = titleMatch[1].trim();
               if (cleaned && cleaned !== 'Yahoo奇摩股市') {
                 this.nameCache[sym] = cleaned;
-                return cleaned;
+                return { symbol: sym, name: cleaned };
               }
             }
           }
@@ -116,12 +136,17 @@ window.MarketAPI = {
         const foundName = q?.shortname || q?.longname;
         if (foundName) {
           this.nameCache[sym] = foundName;
-          return foundName;
+          return { symbol: sym, name: foundName };
         }
       } catch (e) {}
     }
 
-    return '';
+    return { symbol: resolvedSymbol, name: '' };
+  },
+
+  async lookupSymbolName(rawSym, selectEl, favMap) {
+    const info = await this.lookupSymbolNameWithMeta(rawSym, selectEl, favMap);
+    return info.name || '';
   },
 
   async fetchChineseName(sym, selectEl, favMap) {
