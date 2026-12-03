@@ -1,4 +1,1234 @@
-if (watchlistGroups.length > 1) {
+const statusBadge = document.getElementById('status-badge');
+const loadAny = (urls, name) => new Promise(async (resolve, reject) => {
+  for (const src of urls) {
+    try {
+      await new Promise((res, rej) => {
+        const s = document.createElement('script');
+        s.src = src;
+        s.onload = res;
+        s.onerror = rej;
+        document.head.appendChild(s);
+      });
+      return resolve();
+    } catch (e) {}
+  }
+  reject(new Error(`${name} 失敗`));
+});
+
+(async () => {
+  try {
+    const jsd = 'https://' + 'cdn.jsdelivr' + '.net', gst = 'https://' + 'www.gstatic' + '.com';
+    await loadAny([jsd + '/npm/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js', 'https://' + 'unpkg' + '.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js'], '圖表');
+    await loadAny([gst + '/firebasejs/10.12.2/firebase-app-compat.js', jsd + '/npm/firebase@10.12.2/firebase-app-compat.js'], 'Firebase');
+    await loadAny([gst + '/firebasejs/10.12.2/firebase-firestore-compat.js', jsd + '/npm/firebase@10.12.2/firebase-firestore-compat.js'], 'Firestore');
+    initApp();
+  } catch (e) {
+    statusBadge.style.color = '#ef5350';
+    statusBadge.textContent = `❌ ${e.message}`;
+  }
+})();
+
+function initApp() {
+  firebase.initializeApp({
+    apiKey: "AIzaSyCuVx7WNM4P6FA38p7iWHDnY4s1lz7lnRI",
+    authDomain: "my-trading-chart" + ".firebaseapp.com",
+    projectId: "my-trading-chart",
+    storageBucket: "my-trading-chart" + ".firebasestorage.app",
+    messagingSenderId: "465125050422",
+    appId: "1:465125050422:web:4c2b050ab549c675767097"
+  });
+  const db = firebase.firestore();
+  const chartsWrapper = document.getElementById('charts-wrapper');
+  const chartContainer = document.getElementById('chart-container');
+  const volumeContainer = document.getElementById('volume-container');
+  const subIndicatorContainer = document.getElementById('sub-indicator-container');
+  const resizerMainVol = document.getElementById('resizer-main-vol');
+  const resizerVolSub = document.getElementById('resizer-vol-sub');
+  const drawCanvas = document.getElementById('draw-canvas');
+  const drawCtx = drawCanvas.getContext('2d');
+  const ohlcLegend = document.getElementById('ohlc-legend');
+  const volLegend = document.getElementById('vol-legend');
+  const subLegend = document.getElementById('sub-legend');
+
+  if (ohlcLegend) {
+    ohlcLegend.style.background = '#131722';
+    ohlcLegend.style.display = 'inline-block';
+    ohlcLegend.style.width = 'fit-content';
+    ohlcLegend.style.maxWidth = 'calc(100% - 90px)';
+    ohlcLegend.style.borderRadius = '4px';
+  }
+  if (volLegend) volLegend.style.background = '#131722';
+  if (subLegend) subLegend.style.background = '#131722';
+
+  const symbolSelect = document.getElementById('symbol-select');
+  const intervalSelect = document.getElementById('interval-select'), customInput = document.getElementById('custom-symbol'), searchBtn = document.getElementById('search-btn');
+  const favBtn = document.getElementById('fav-btn'), manageFavBtn = document.getElementById('manage-fav-btn');
+  const watchlistBackdrop = document.getElementById('watchlist-modal-backdrop');
+  const watchlistModal = document.getElementById('watchlist-modal');
+  const closeWlBtn = document.getElementById('close-wl-btn');
+  const wlNewGroupInput = document.getElementById('wl-new-group-input');
+  const wlAddGroupBtn = document.getElementById('wl-add-group-btn');
+  const wlAddSymInput = document.getElementById('wl-add-sym-input');
+  const wlLookupNameBtn = document.getElementById('wl-lookup-name-btn');
+  const wlAddNameInput = document.getElementById('wl-add-name-input');
+  const wlTargetGroupSelect = document.getElementById('wl-target-group-select');
+  const wlAddItemBtn = document.getElementById('wl-add-item-btn');
+  const wlLookupHint = document.getElementById('wl-lookup-hint');
+  const wlGroupsContainer = document.getElementById('watchlist-groups-container');
+
+  if (chartsWrapper) {
+    chartsWrapper.style.position = 'relative';
+    chartsWrapper.style.overflow = 'hidden';
+  }
+  let vlineOverlayCanvas = document.getElementById('vline-sub-overlay');
+  if (!vlineOverlayCanvas && chartsWrapper) {
+    vlineOverlayCanvas = document.createElement('canvas');
+    vlineOverlayCanvas.id = 'vline-sub-overlay';
+    Object.assign(vlineOverlayCanvas.style, {
+      position: 'absolute',
+      inset: '0',
+      width: '100%',
+      height: '100%',
+      zIndex: '12',
+      pointerEvents: 'none'
+    });
+    chartsWrapper.appendChild(vlineOverlayCanvas);
+  }
+  const vlineOverlayCtx = vlineOverlayCanvas ? vlineOverlayCanvas.getContext('2d') : null;
+  let lastRenderedVlineDateRects = [];
+
+  let groupSwitcherStyleEl = document.getElementById('group-switcher-style');
+  if (!groupSwitcherStyleEl) {
+    groupSwitcherStyleEl = document.createElement('style');
+    groupSwitcherStyleEl.id = 'group-switcher-style';
+    groupSwitcherStyleEl.textContent = `
+      #group-switcher-bar {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 10px;
+        background: #171c28;
+        border-bottom: 1px solid #2a2e39;
+        font-size: 12px;
+        z-index: 20;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        overflow-y: hidden;
+        scrollbar-width: thin;
+        scrollbar-color: #4b556e #171c28;
+      }
+      #group-switcher-bar::-webkit-scrollbar { height: 7px; }
+      #group-switcher-bar::-webkit-scrollbar-track { background: #171c28; }
+      #group-switcher-bar::-webkit-scrollbar-thumb { background: #4b556e; border-radius: 4px; }
+      #group-switcher-bar::-webkit-scrollbar-thumb:hover { background: #637091; }
+      #group-switcher-bar .gs-label { color: #9598a1; font-weight: 600; flex: 0 0 auto; white-space: nowrap; }
+      #group-switcher-bar .gs-btn {
+        flex: 0 0 auto; white-space: nowrap; border-radius: 5px; padding: 4px 9px; font-size: 12px; cursor: pointer; transition: all 0.15s ease;
+      }
+      @media (max-width: 768px) {
+        #group-switcher-bar {
+          flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; padding: 5px 8px; gap: 5px; font-size: 11px;
+          -webkit-overflow-scrolling: touch; scrollbar-width: none;
+        }
+        #group-switcher-bar::-webkit-scrollbar { display: none; height: 0; }
+        #group-switcher-bar .gs-btn { flex: 0 0 auto; white-space: nowrap; padding: 4px 8px; font-size: 11px; }
+      }
+    `;
+    document.head.appendChild(groupSwitcherStyleEl);
+  }
+
+  let groupSwitcherBar = document.getElementById('group-switcher-bar');
+  if (!groupSwitcherBar && chartsWrapper) {
+    groupSwitcherBar = document.createElement('div');
+    groupSwitcherBar.id = 'group-switcher-bar';
+    chartsWrapper.parentElement?.insertBefore(groupSwitcherBar, chartsWrapper);
+  }
+
+  let wlInsertAfterSelect = document.getElementById('wl-insert-after-select');
+  let wlCancelInsertBtn = document.getElementById('wl-cancel-insert-btn');
+  let pendingInsertAfterIndex = null;
+
+  if (!wlInsertAfterSelect && wlTargetGroupSelect && wlTargetGroupSelect.parentElement) {
+    wlInsertAfterSelect = document.createElement('select');
+    wlInsertAfterSelect.id = 'wl-insert-after-select';
+    wlInsertAfterSelect.title = '選擇插入位置';
+    Object.assign(wlInsertAfterSelect.style, {
+      background: '#131722', color: '#e0e3eb', border: '1px solid #363c4e', borderRadius: '6px', padding: '6px 8px', fontSize: '12px', maxWidth: '210px'
+    });
+    wlTargetGroupSelect.insertAdjacentElement('afterend', wlInsertAfterSelect);
+  }
+
+  if (!wlCancelInsertBtn && wlAddItemBtn && wlAddItemBtn.parentElement) {
+    wlCancelInsertBtn = document.createElement('button');
+    wlCancelInsertBtn.id = 'wl-cancel-insert-btn';
+    wlCancelInsertBtn.type = 'button';
+    wlCancelInsertBtn.textContent = '取消插入';
+    wlCancelInsertBtn.style.display = 'none';
+    Object.assign(wlCancelInsertBtn.style, {
+      background: '#2b303c', color: '#cfd8dc', border: '1px solid #454d63', borderRadius: '6px', padding: '6px 10px', fontSize: '12px', cursor: 'pointer'
+    });
+    wlAddItemBtn.insertAdjacentElement('afterend', wlCancelInsertBtn);
+  }
+
+  const colorSelect = document.getElementById('color-select'), customColorInput = document.getElementById('custom-color');
+  const lineWidthSelect = document.getElementById('line-width-select');
+  const drawToolSelect = document.getElementById('draw-tool-select'), drawBtn = document.getElementById('draw-btn');
+  const rectRatiosInput = document.getElementById('rect-ratios');
+  const deleteSelectedBtn = document.getElementById('delete-selected-btn'), manageListBtn = document.getElementById('manage-list-btn'), clearBtn = document.getElementById('clear-lines-btn');
+  const drawingsPanel = document.getElementById('drawings-panel'), closePanelBtn = document.getElementById('close-panel-btn');
+  const drawingsListEl = document.getElementById('drawings-list'), delCheckedBtn = document.getElementById('del-checked-btn');
+  const toggleMa = document.getElementById('toggle-ma'), toggleBb = document.getElementById('toggle-bb'), toggleDeduct = document.getElementById('toggle-deduct');
+  const textModalBackdrop = document.getElementById('text-modal-backdrop');
+  const textModalTitle = document.getElementById('text-modal-title');
+  const noteTextarea = document.getElementById('note-textarea');
+  const noteCancelBtn = document.getElementById('note-cancel-btn');
+  const noteConfirmBtn = document.getElementById('note-confirm-btn');
+
+  if (lineWidthSelect) {
+    [1, 2, 3, 4, 5, 6].forEach(w => {
+      if (![...lineWidthSelect.options].some(o => Number(o.value) === w)) {
+        const opt = document.createElement('option');
+        opt.value = String(w);
+        opt.textContent = `${w}px`;
+        lineWidthSelect.appendChild(opt);
+      }
+    });
+  }
+
+  let resetViewBtn = document.getElementById('reset-view-btn');
+  const restoreLabelsBtn = document.getElementById('restore-labels-btn');
+  if (!resetViewBtn && chartsWrapper) {
+    resetViewBtn = document.createElement('button');
+    resetViewBtn.id = 'reset-view-btn';
+    resetViewBtn.type = 'button';
+    resetViewBtn.textContent = '↺ 標準視角';
+    resetViewBtn.title = '一鍵回到標準位置與大小';
+    Object.assign(resetViewBtn.style, {
+      position: 'fixed', right: '88px', bottom: '34px', zIndex: '35',
+      background: 'rgba(26, 31, 46, 0.92)', color: '#e0e3eb', border: '1px solid #363c4e',
+      borderRadius: '6px', padding: '5px 10px', fontSize: '12px', fontWeight: '600',
+      cursor: 'pointer', boxShadow: '0 2px 8px rgba(0,0,0,0.35)'
+    });
+    document.body.appendChild(resetViewBtn);
+  }
+
+  let zoomControlsBar = document.getElementById('main-zoom-controls');
+  let zoomInBtn = document.getElementById('zoom-in-btn');
+  let zoomOutBtn = document.getElementById('zoom-out-btn');
+  if (!zoomControlsBar && chartContainer) {
+    zoomControlsBar = document.createElement('div');
+    zoomControlsBar.id = 'main-zoom-controls';
+    Object.assign(zoomControlsBar.style, {
+      position: 'absolute', left: '10px', bottom: '34px', zIndex: '24',
+      display: 'flex', alignItems: 'center', gap: '5px', pointerEvents: 'auto'
+    });
+    const zoomBtnStyle = {
+      width: '28px', height: '28px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+      background: 'rgba(26, 31, 46, 0.94)', color: '#ffffff', border: '1px solid #444d66',
+      borderRadius: '6px', fontSize: '15px', fontWeight: '700', lineHeight: '1', padding: '0',
+      cursor: 'pointer', boxShadow: '0 2px 8px rgba(0,0,0,0.45)', touchAction: 'manipulation', userSelect: 'none'
+    };
+    zoomInBtn = document.createElement('button');
+    zoomInBtn.id = 'zoom-in-btn'; zoomInBtn.type = 'button'; zoomInBtn.textContent = '+'; zoomInBtn.title = '放大視角（顯示較少 K 棒）';
+    Object.assign(zoomInBtn.style, zoomBtnStyle);
+    zoomOutBtn = document.createElement('button');
+    zoomOutBtn.id = 'zoom-out-btn'; zoomOutBtn.type = 'button'; zoomOutBtn.textContent = '-'; zoomOutBtn.title = '縮小視角（顯示較多 K 棒）';
+    Object.assign(zoomOutBtn.style, zoomBtnStyle);
+    zoomControlsBar.append(zoomInBtn, zoomOutBtn);
+    chartContainer.appendChild(zoomControlsBar);
+  }
+
+  let mobileCycleBar = document.getElementById('mobile-cycle-bar');
+  let prevStockBtn = document.getElementById('mobile-prev-stock-btn');
+  let nextStockBtn = document.getElementById('mobile-next-stock-btn');
+  if (!mobileCycleBar) {
+    mobileCycleBar = document.createElement('div');
+    mobileCycleBar.id = 'mobile-cycle-bar';
+    Object.assign(mobileCycleBar.style, {
+      position: 'fixed', left: '12px', bottom: '34px', zIndex: '36', display: 'none', gap: '6px', alignItems: 'center'
+    });
+    const cycleBtnStyle = {
+      background: 'rgba(26, 31, 46, 0.94)', color: '#e0e3eb', border: '1px solid #3c455c',
+      borderRadius: '6px', padding: '6px 10px', fontSize: '12px', fontWeight: '700',
+      cursor: 'pointer', boxShadow: '0 2px 8px rgba(0,0,0,0.4)', lineHeight: '1.2', touchAction: 'manipulation'
+    };
+    prevStockBtn = document.createElement('button');
+    prevStockBtn.id = 'mobile-prev-stock-btn'; prevStockBtn.type = 'button'; prevStockBtn.textContent = '↑ 上一檔';
+    Object.assign(prevStockBtn.style, cycleBtnStyle);
+    nextStockBtn = document.createElement('button');
+    nextStockBtn.id = 'mobile-next-stock-btn'; nextStockBtn.type = 'button'; nextStockBtn.textContent = '↓ 下一檔';
+    Object.assign(nextStockBtn.style, cycleBtnStyle);
+    mobileCycleBar.append(prevStockBtn, nextStockBtn);
+    document.body.appendChild(mobileCycleBar);
+  }
+
+  const COLOR_UP = '#ef5350';
+  const COLOR_DOWN = '#26a69a';
+  const COLOR_FLAT = '#ffffff';
+
+  function getCandleColor(bar) {
+    if (!bar) return COLOR_FLAT;
+    if (bar.close > bar.open) return COLOR_UP;
+    if (bar.close < bar.open) return COLOR_DOWN;
+    return COLOR_FLAT;
+  }
+
+  function getVolColor(bar) {
+    if (!bar) return 'rgba(255, 255, 255, 0.85)';
+    if (bar.close > bar.open) return 'rgba(239, 83, 80, 0.85)';
+    if (bar.close < bar.open) return 'rgba(38, 166, 154, 0.85)';
+    return 'rgba(255, 255, 255, 0.85)';
+  }
+
+  function toUnixSec(t) {
+    if (t == null) return null;
+    if (typeof t === 'number' && Number.isFinite(t)) {
+      return t > 1e12 ? Math.floor(t / 1000) : t;
+    }
+    if (typeof t === 'string') {
+      const asNum = Number(t);
+      if (Number.isFinite(asNum) && t.trim() !== '') return asNum > 1e12 ? Math.floor(asNum / 1000) : asNum;
+      const parsed = Date.parse(t);
+      if (!Number.isNaN(parsed)) return Math.floor(parsed / 1000);
+      return null;
+    }
+    if (typeof t === 'object' && 'year' in t && 'month' in t && 'day' in t) {
+      return Math.floor(Date.UTC(Number(t.year), Number(t.month) - 1, Number(t.day)) / 1000);
+    }
+    return null;
+  }
+
+  function formatYmd(timestampSec) {
+    const sec = toUnixSec(timestampSec);
+    if (sec == null) return '';
+    const d = new Date(sec * 1000);
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    return `${yyyy}/${mm}/${dd}`;
+  }
+
+  function formatMmDd(timestampSec) {
+    const sec = toUnixSec(timestampSec);
+    if (sec == null) return '';
+    const d = new Date(sec * 1000);
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    return `${mm}/${dd}`;
+  }
+
+  function formatAxisTick(time) {
+    const sec = toUnixSec(time);
+    if (sec != null) {
+      if (currentInterval === '1mo') {
+        const d = new Date(sec * 1000);
+        return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}`;
+      }
+      return formatYmd(sec);
+    }
+    return String(time ?? '');
+  }
+
+  const TF_ORDER = ['1mo', '1wk', '1d', '60m'];
+  const TF_NAMES = { '1mo': '月線', '1wk': '週線', '1d': '日線', '60m': '60分線' };
+  const LAST_VIEWED_LOCAL_KEY = 'last_viewed_chart_v1';
+
+  function saveLastViewedState(sym = currentSymbol, intv = currentInterval) {
+    try {
+      const cleanSym = String(sym || '').trim().toUpperCase();
+      const cleanIntv = TF_ORDER.includes(intv) ? intv : '1d';
+      if (!cleanSym) return;
+      localStorage.setItem(LAST_VIEWED_LOCAL_KEY, JSON.stringify({
+        symbol: cleanSym,
+        interval: cleanIntv,
+        updatedAt: Date.now()
+      }));
+    } catch (e) {}
+  }
+
+  function loadLastViewedState() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(LAST_VIEWED_LOCAL_KEY) || 'null');
+      if (!raw || typeof raw !== 'object') return null;
+      const sym = String(raw.symbol || '').trim().toUpperCase();
+      const intv = TF_ORDER.includes(raw.interval) ? raw.interval : null;
+      if (!sym) return null;
+      return { symbol: sym, interval: intv };
+    } catch (e) {
+      return null;
+    }
+  }
+
+  const getDrawDocRef = (sym = currentSymbol, intv = currentInterval) =>
+    db.collection('chart_drawings').doc(`${encodeURIComponent(sym)}__${intv}`);
+
+  const normalizeRawDrawings = (data, intv) => {
+    const rawLines = Array.isArray(data?.lines) ? data.lines : [];
+    const rawShapes = Array.isArray(data?.shapes) ? data.shapes : [];
+    const lines = rawLines.filter(item => !item.interval || item.interval === intv);
+    const shapes = rawShapes.filter(item => !item.interval || item.interval === intv).map(s => {
+      if (s?.type === 'box') {
+        return { ...s, showMidLine: s.showMidLine !== false, showMidPrice: Boolean(s.showMidPrice) };
+      }
+      if (s?.type === 'rect') {
+        const ratios = Array.isArray(s.ratios) && s.ratios.length ? s.ratios : getRatios();
+        const cfgs = Array.isArray(s.ratioConfigs) ? s.ratioConfigs : [];
+        return {
+          ...s,
+          p1LabelHidden: s.p1LabelHidden !== undefined ? Boolean(s.p1LabelHidden) : true,
+          p2LabelHidden: s.p2LabelHidden !== undefined ? Boolean(s.p2LabelHidden) : true,
+          ratioConfigs: ratios.map((_, idx) => ({
+            showLine: cfgs[idx]?.showLine !== false,
+            showLabel: Boolean(cfgs[idx]?.showLabel),
+            labelPos: cfgs[idx]?.labelPos ? { ...cfgs[idx].labelPos } : null
+          }))
+        };
+      }
+      if (s?.type === 'trend' || s?.type === 'ray') {
+        return {
+          ...s,
+          p1LabelHidden: s.p1LabelHidden !== undefined ? Boolean(s.p1LabelHidden) : true,
+          p2LabelHidden: s.p2LabelHidden !== undefined ? Boolean(s.p2LabelHidden) : true
+        };
+      }
+      if (s?.type === 'measure') {
+        return {
+          ...s,
+          p1LabelHidden: s.p1LabelHidden !== undefined ? Boolean(s.p1LabelHidden) : true,
+          p2LabelHidden: s.p2LabelHidden !== undefined ? Boolean(s.p2LabelHidden) : true,
+          labelHidden: Boolean(s.labelHidden)
+        };
+      }
+      return s;
+    });
+    const markerLabels = (data?.markerLabels && typeof data.markerLabels === 'object')
+      ? JSON.parse(JSON.stringify(data.markerLabels))
+      : {};
+    return { lines, shapes, markerLabels };
+  };
+
+  function createSolidPriceLine(item, isHighlighted = false) {
+    const baseWidth = Math.max(1, Math.min(6, Number(item.lineWidth) || 2));
+    return candleSeries.createPriceLine({
+      price: item.price,
+      color: item.color || '#2962ff',
+      lineWidth: isHighlighted ? Math.min(6, baseWidth + 1.5) : baseWidth,
+      lineStyle: LightweightCharts.LineStyle.Solid,
+      axisLabelVisible: true,
+      title: isHighlighted ? '★已選取' : '雲端線'
+    });
+  }
+
+  let undoStack = [];
+  let markerLabelsState = {};
+  let lastRenderedMarkerRects = { high: null, low: null, current: null };
+  let drawRafId = null;
+
+  function scheduleRenderDrawings() {
+    if (drawRafId !== null) return;
+    drawRafId = requestAnimationFrame(() => {
+      drawRafId = null;
+      renderDrawings();
+    });
+  }
+
+  function getDefaultMarkerLabels() {
+    return {
+      high: { hidden: false, pos: null },
+      low: { hidden: false, pos: null },
+      current: { hidden: false, pos: null }
+    };
+  }
+
+  function getMarkerCfg(key) {
+    const def = getDefaultMarkerLabels()[key];
+    const cur = markerLabelsState?.[key] || {};
+    return {
+      hidden: Boolean(cur.hidden),
+      pos: cur.pos && cur.pos.price != null ? { ...cur.pos } : null,
+      ...def,
+      ...(cur.hidden !== undefined ? { hidden: Boolean(cur.hidden) } : {}),
+      ...(cur.pos && cur.pos.price != null ? { pos: { ...cur.pos } } : {})
+    };
+  }
+
+  async function restoreSingleMarkerLabel(markerKey) {
+    if (!['high', 'low', 'current'].includes(markerKey)) return;
+    pushUndoSnapshot();
+    markerLabelsState[markerKey] = {
+      ...(markerLabelsState[markerKey] || {}),
+      hidden: false,
+      pos: null
+    };
+    setSelectedTarget({ kind: 'marker', markerKey });
+    renderDrawings();
+    renderDrawingsList();
+    updateStatusText();
+    await persistCurrentDrawingsAndLabels();
+    statusBadge.style.color = '#ffeb3b';
+    statusBadge.textContent = `🏷️ 已呼叫恢復：${MARKER_LABELS[markerKey] || markerKey}`;
+  }
+
+  function captureSnapshot() {
+    return {
+      lines: JSON.parse(JSON.stringify(cloudLines)),
+      shapes: JSON.parse(JSON.stringify(cloudShapes)),
+      markerLabels: JSON.parse(JSON.stringify(markerLabelsState || {}))
+    };
+  }
+
+  function pushUndoSnapshot() {
+    undoStack.push(captureSnapshot());
+    if (undoStack.length > 30) undoStack.shift();
+  }
+
+  async function persistCurrentDrawingsAndLabels() {
+    const docRef = getDrawDocRef(currentSymbol, currentInterval);
+    await docRef.set({
+      interval: currentInterval,
+      lines: cloudLines,
+      shapes: cloudShapes,
+      markerLabels: markerLabelsState
+    }, { merge: true });
+  }
+
+  async function undoLastAction() {
+    if (!undoStack.length) {
+      statusBadge.style.color = '#90caf9';
+      statusBadge.textContent = 'ℹ️ 目前沒有可回復的操作紀錄';
+      return;
+    }
+    const snap = undoStack.pop();
+    cloudLines = JSON.parse(JSON.stringify(snap.lines || []));
+    cloudShapes = JSON.parse(JSON.stringify(snap.shapes || []));
+    markerLabelsState = JSON.parse(JSON.stringify(snap.markerLabels || {}));
+    selectedTarget = null;
+    hoveredTarget = null;
+    mobileArmedTarget = null;
+    deleteSelectedBtn.disabled = true;
+
+    priceLines.forEach(l => candleSeries.removePriceLine(l));
+    priceLines = [];
+    cloudLines.forEach(item => priceLines.push(createSolidPriceLine(item, false)));
+    syncPriceLinesStyle();
+    syncPointsWithCandles();
+    renderDrawings();
+    renderDrawingsList();
+    updateStatusText();
+    await persistCurrentDrawingsAndLabels();
+    statusBadge.style.color = '#90caf9';
+    statusBadge.textContent = '↩️ 已回復上一步操作';
+  }
+
+  async function restoreAllPriceLabelsAndParts() {
+    pushUndoSnapshot();
+    markerLabelsState = getDefaultMarkerLabels();
+    cloudShapes = cloudShapes.map(s => {
+      const copy = JSON.parse(JSON.stringify(s));
+      copy.interval = currentInterval;
+      delete copy.p1LabelPos;
+      delete copy.p2LabelPos;
+      delete copy.p1LabelHidden;
+      delete copy.p2LabelHidden;
+      delete copy.labelPos;
+      copy.labelHidden = false;
+      delete copy.midPricePos;
+      if (copy.type === 'box') {
+        copy.showMidLine = true;
+        copy.showMidPrice = true;
+      }
+      if (copy.type === 'rect') {
+        ensureRectRatioConfigs(copy);
+        copy.ratioConfigs.forEach(cfg => {
+          cfg.showLine = true;
+          cfg.showLabel = true;
+          cfg.labelPos = null;
+        });
+      }
+      return copy;
+    });
+    selectedTarget = null;
+    hoveredTarget = null;
+    mobileArmedTarget = null;
+    deleteSelectedBtn.disabled = true;
+    renderDrawings();
+    renderDrawingsList();
+    updateStatusText();
+    await persistCurrentDrawingsAndLabels();
+    statusBadge.style.color = '#ffeb3b';
+    statusBadge.textContent = '🏷️ 已回復所有主圖價格標籤位置與顯示';
+  }
+
+  async function recallValueAtDesktopDoubleClick(shapeIndex, mx, my) {
+    if (isMobile() || isDrawMode) return;
+    const shape = cloudShapes[shapeIndex];
+    if (!shape || shape.type === 'vline') return;
+    const clickPt = pixelToPoint(mx, my);
+    if (!clickPt) return;
+
+    pushUndoSnapshot();
+    const copy = JSON.parse(JSON.stringify(shape));
+    copy.interval = currentInterval;
+    let calledDesc = '';
+
+    if (copy.type === 'trend' || copy.type === 'ray') {
+      const p1 = pointToPixel(copy.p1);
+      const p2 = pointToPixel(copy.p2);
+      const d1 = p1 ? Math.hypot(mx - p1.x, my - p1.y) : Infinity;
+      const d2 = p2 ? Math.hypot(mx - p2.x, my - p2.y) : Infinity;
+      if (d1 <= d2) {
+        copy.p1LabelHidden = false;
+        copy.p1LabelPos = { logical: clickPt.logical, time: clickPt.time, price: clickPt.price };
+        calledDesc = `起點價格 ${copy.p1.price}`;
+      } else {
+        copy.p2LabelHidden = false;
+        copy.p2LabelPos = { logical: clickPt.logical, time: clickPt.time, price: clickPt.price };
+        calledDesc = `終點價格 ${copy.p2.price}`;
+      }
+    } else if (copy.type === 'measure') {
+      copy.labelHidden = false;
+      copy.labelPos = { logical: clickPt.logical, time: clickPt.time, price: clickPt.price };
+      const st = calcStartToTargetStats(copy.p1, copy.p2);
+      calledDesc = `量測標籤 ${st.pctDisplay} | 差 ${st.diffStr}`;
+    } else if (copy.type === 'box') {
+      copy.showMidPrice = true;
+      copy.midPricePos = { logical: clickPt.logical, time: clickPt.time, price: clickPt.price };
+      const geo = getBoxMidGeometry(copy);
+      calledDesc = `1/2 價格 ${geo?.midPrice ?? clickPt.price}`;
+    } else if (copy.type === 'rect') {
+      ensureRectRatioConfigs(copy);
+      const items = getRectRatioItems(copy);
+      let bestRatioItem = null;
+      let bestDist = Infinity;
+      items.forEach(it => {
+        if (it.py !== null) {
+          const dist = Math.abs(my - it.py);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestRatioItem = it;
+          }
+        }
+      });
+      const p1 = pointToPixel(copy.p1);
+      const p2 = pointToPixel(copy.p2);
+      const epDist = Math.min(
+        p1 ? Math.hypot(mx - p1.x, my - p1.y) : Infinity,
+        p2 ? Math.hypot(mx - p2.x, my - p2.y) : Infinity
+      );
+      if (bestRatioItem && bestDist <= epDist + 10) {
+        const cfg = copy.ratioConfigs[bestRatioItem.ratioIdx];
+        if (cfg) {
+          cfg.showLabel = true;
+          cfg.labelPos = { logical: clickPt.logical, time: clickPt.time, price: clickPt.price };
+          calledDesc = `${bestRatioItem.ratio}x : ${bestRatioItem.targetPrice}`;
+        }
+      } else {
+        const d1 = p1 ? Math.hypot(mx - p1.x, my - p1.y) : Infinity;
+        const d2 = p2 ? Math.hypot(mx - p2.x, my - p2.y) : Infinity;
+        if (d1 <= d2) {
+          copy.p1LabelHidden = false;
+          copy.p1LabelPos = { logical: clickPt.logical, time: clickPt.time, price: clickPt.price };
+          calledDesc = `起點價格 ${copy.p1.price}`;
+        } else {
+          copy.p2LabelHidden = false;
+          copy.p2LabelPos = { logical: clickPt.logical, time: clickPt.time, price: clickPt.price };
+          calledDesc = `終點價格 ${copy.p2.price}`;
+        }
+      }
+    } else {
+      undoStack.pop();
+      return;
+    }
+
+    cloudShapes = cloudShapes.map((s, i) => i === shapeIndex ? copy : s);
+    setSelectedTarget({ kind: 'shape', index: shapeIndex });
+    renderDrawings();
+    renderDrawingsList();
+    updateStatusText();
+    await persistCurrentDrawingsAndLabels();
+    if (calledDesc) {
+      statusBadge.style.color = '#ffeb3b';
+      statusBadge.textContent = `🔢 已呼叫數值：${calledDesc}`;
+    }
+  }
+
+  const BUILTIN_GROUP_PREFIX = 'grp_builtin_';
+  const UNIFIED_ORDER_LOCAL_KEY = 'unified_group_order_v1';
+  const BUILTIN_ORDER_LOCAL_KEY = 'builtin_group_order_v1';
+  const DEFAULT_WATCHLIST_GROUPS = [
+    {
+      id: 'grp_us_giants',
+      name: '🇺🇸 美國巨頭',
+      items: [
+        { symbol: 'MSFT', label: '微軟 Microsoft' },
+        { symbol: 'AAPL', label: '蘋果 Apple' },
+        { symbol: 'NVDA', label: '輝達 NVIDIA' },
+        { symbol: 'GOOGL', label: 'Google Alphabet' },
+        { symbol: 'AMZN', label: '亞馬遜 Amazon' },
+        { symbol: 'META', label: 'Meta Platforms' },
+        { symbol: 'ORCL', label: '甲骨文 Oracle' },
+        { symbol: 'INTC', label: '英特爾 Intel' },
+        { symbol: 'TSLA', label: '特斯拉 Tesla' },
+        { symbol: 'SPCX', label: 'SpaceX' },
+        { symbol: 'TSM', label: '台積電 ADR' },
+        { symbol: 'MU', label: '美光 Micron' },
+        { symbol: 'AMD', label: '超微 AMD' },
+        { symbol: 'ANT', label: 'Anthropic' }
+      ]
+    }
+  ];
+  const WL_LOCAL_KEY = 'market_watchlist_groups_v1';
+  let watchlistGroups = [];
+  let builtinMarketGroups = [];
+  let unifiedGroupOrder = [];
+  let activeGroupId = null;
+  let watchlistInitialized = false;
+  let lookupSeq = 0;
+
+  const cloneDefaultWatchlist = () => JSON.parse(JSON.stringify(DEFAULT_WATCHLIST_GROUPS));
+  const normalizeSymbolCode = raw => {
+    let s = String(raw || '').trim().toUpperCase();
+    if (/^\d{4,6}$/.test(s)) s += '.TW';
+    return s;
+  };
+
+  function slugifyBuiltinGroupId(label) {
+    const clean = String(label || 'market')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9\u4e00-\u9fff]+/g, '_')
+      .replace(/^_+|_+$/g, '');
+    return `${BUILTIN_GROUP_PREFIX}${clean || 'default'}`;
+  }
+
+  function loadLocalUnifiedOrder() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(UNIFIED_ORDER_LOCAL_KEY) || 'null');
+      if (Array.isArray(raw) && raw.length) return raw.filter(Boolean);
+      const legacy = JSON.parse(localStorage.getItem(BUILTIN_ORDER_LOCAL_KEY) || 'null');
+      return Array.isArray(legacy) ? legacy.filter(Boolean) : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function saveLocalUnifiedOrder() {
+    try { localStorage.setItem(UNIFIED_ORDER_LOCAL_KEY, JSON.stringify(unifiedGroupOrder)); } catch (e) {}
+  }
+
+  function getOrderedAllGroups() {
+    const rawAll = [
+      ...builtinMarketGroups.map((g, idx) => ({ ...g, isBuiltin: true, _defaultRank: idx })),
+      ...watchlistGroups.map((g, idx) => ({ ...g, isBuiltin: false, _defaultRank: builtinMarketGroups.length + idx }))
+    ];
+    if (!unifiedGroupOrder.length) {
+      unifiedGroupOrder = rawAll.map(g => g.id);
+      saveLocalUnifiedOrder();
+    }
+    const rankMap = new Map(unifiedGroupOrder.map((id, idx) => [id, idx]));
+    rawAll.sort((a, b) => {
+      const ra = rankMap.has(a.id) ? rankMap.get(a.id) : 10000 + a._defaultRank;
+      const rb = rankMap.has(b.id) ? rankMap.get(b.id) : 10000 + b._defaultRank;
+      if (ra !== rb) return ra - rb;
+      return a._defaultRank - b._defaultRank;
+    });
+    return rawAll;
+  }
+
+  function syncGroupArraysFromUnifiedList(orderedList) {
+    unifiedGroupOrder = orderedList.map(g => g.id);
+    saveLocalUnifiedOrder();
+
+    const builtinMap = new Map(builtinMarketGroups.map(g => [g.id, g]));
+    const wlMap = new Map(watchlistGroups.map(g => [g.id, g]));
+
+    const nextBuiltin = [];
+    const nextWl = [];
+
+    orderedList.forEach(entry => {
+      if (builtinMap.has(entry.id)) nextBuiltin.push(builtinMap.get(entry.id));
+      else if (wlMap.has(entry.id)) nextWl.push(wlMap.get(entry.id));
+    });
+
+    builtinMarketGroups.forEach(g => { if (!nextBuiltin.some(x => x.id === g.id)) nextBuiltin.push(g); });
+    watchlistGroups.forEach(g => { if (!nextWl.some(x => x.id === g.id)) nextWl.push(g); });
+
+    builtinMarketGroups = nextBuiltin;
+    watchlistGroups = nextWl;
+  }
+
+  async function saveUnifiedGroupOrder(orderedList = null) {
+    const list = orderedList || getOrderedAllGroups();
+    syncGroupArraysFromUnifiedList(list);
+    favMap = getFlatFavMap();
+    saveLocalWatchlist();
+    renderWatchlistDropdown();
+    renderGroupSwitcherBar();
+    if (watchlistBackdrop?.classList.contains('open')) renderWatchlistManagerModal();
+    try {
+      await db.collection('user_settings').doc('unified_group_order_v1').set({ order: unifiedGroupOrder, updatedAt: Date.now() }, { merge: true });
+    } catch (e) {
+      console.warn('同步群組交叉排序失敗:', e);
+    }
+  }
+
+  function buildBuiltinMarketGroups() {
+    const groupsById = new Map();
+    const orderedIds = [];
+    const seenInGroup = new Map();
+
+    const ensureGroup = rawLabel => {
+      const catLabel = String(rawLabel || '內建市場標的').trim() || '內建市場標的';
+      const id = slugifyBuiltinGroupId(catLabel);
+      if (!groupsById.has(id)) {
+        groupsById.set(id, { id, name: catLabel, isBuiltin: true, items: [], _origIdx: orderedIds.length });
+        seenInGroup.set(id, new Set());
+        orderedIds.push(id);
+      }
+      return groupsById.get(id);
+    };
+
+    if (symbolSelect) {
+      symbolSelect.querySelectorAll('optgroup').forEach(og => {
+        if (og.dataset.customWl === '1' || og.id === 'fav-group') return;
+        const grp = ensureGroup(og.label || '內建市場標的');
+        const seen = seenInGroup.get(grp.id);
+        og.querySelectorAll('option').forEach(opt => {
+          if (!opt.value) return;
+          const sym = normalizeSymbolCode(opt.value);
+          if (!sym || seen.has(sym)) return;
+          seen.add(sym);
+          grp.items.push({ symbol: sym, label: opt.textContent || sym, category: grp.name });
+        });
+      });
+
+      symbolSelect.querySelectorAll('option').forEach(opt => {
+        if (!opt.value) return;
+        const parentOg = opt.parentElement?.tagName === 'OPTGROUP' ? opt.parentElement : null;
+        if (parentOg?.dataset.customWl === '1' || parentOg?.id === 'fav-group') return;
+        const grp = ensureGroup(parentOg?.label || '內建市場標的');
+        const seen = seenInGroup.get(grp.id);
+        const sym = normalizeSymbolCode(opt.value);
+        if (!sym || seen.has(sym)) return;
+        seen.add(sym);
+        grp.items.push({ symbol: sym, label: opt.textContent || sym, category: grp.name });
+      });
+    }
+
+    if (!orderedIds.length) {
+      const fallback = ensureGroup('內建市場標的');
+      groupsById.set(fallback.id, fallback);
+    }
+
+    builtinMarketGroups = orderedIds.map(id => groupsById.get(id));
+    if (unifiedGroupOrder.length) syncGroupArraysFromUnifiedList(getOrderedAllGroups());
+  }
+
+  function getAllGroupsIncludingBuiltin() { return getOrderedAllGroups(); }
+  function getFallbackBuiltinGroupId() { return builtinMarketGroups[0]?.id || `${BUILTIN_GROUP_PREFIX}default`; }
+
+  function ensureActiveGroupValid() {
+    const allGroups = getAllGroupsIncludingBuiltin();
+    if (!activeGroupId || !allGroups.some(g => g.id === activeGroupId)) {
+      const matched = findWatchlistItem(currentSymbol) || findBuiltinWatchlistItem(currentSymbol);
+      activeGroupId = matched ? matched.group.id : getFallbackBuiltinGroupId();
+    }
+  }
+
+  function renderGroupSwitcherBar() {
+    if (!groupSwitcherBar) return;
+    ensureActiveGroupValid();
+    const allGroups = getAllGroupsIncludingBuiltin();
+    groupSwitcherBar.innerHTML = '';
+    const titleSpan = document.createElement('span');
+    titleSpan.className = 'gs-label';
+    titleSpan.textContent = '群組畫面：';
+    groupSwitcherBar.appendChild(titleSpan);
+
+    allGroups.forEach(grp => {
+      const isActive = grp.id === activeGroupId;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'gs-btn';
+      btn.textContent = `${grp.name} (${(grp.items || []).length})`;
+      btn.title = `切換到「${grp.name}」並跳至第 1 檔股票`;
+      Object.assign(btn.style, {
+        background: isActive ? '#2962ff' : '#222838',
+        color: isActive ? '#ffffff' : '#d1d4dc',
+        border: isActive ? '1px solid #4d7cff' : '1px solid #363c4e',
+        fontWeight: isActive ? '700' : '500'
+      });
+      btn.onclick = () => switchToGroupFirstStock(grp.id);
+      groupSwitcherBar.appendChild(btn);
+    });
+  }
+
+  function switchToGroupFirstStock(groupId) {
+    const allGroups = getAllGroupsIncludingBuiltin();
+    const targetGrp = allGroups.find(g => g.id === groupId);
+    if (!targetGrp) return;
+    activeGroupId = targetGrp.id;
+    renderGroupSwitcherBar();
+    const firstItem = (targetGrp.items || [])[0];
+    if (!firstItem || !firstItem.symbol) {
+      statusBadge.style.color = '#ffeb3b';
+      statusBadge.textContent = `⚠️ 群組「${targetGrp.name}」目前沒有任何股票`;
+      return;
+    }
+    const firstSym = normalizeSymbolCode(firstItem.symbol);
+    statusBadge.style.color = '#90caf9';
+    statusBadge.textContent = `📂 群組「${targetGrp.name}」→ 第 1 檔 ${firstItem.label || firstSym} (${firstSym})`;
+    switchSymbol(firstSym);
+  }
+
+  function syncInsertControls() {
+    if (!wlTargetGroupSelect) return;
+    const grp = watchlistGroups.find(g => g.id === wlTargetGroupSelect.value) || watchlistGroups[0];
+    const items = grp?.items || [];
+    if (pendingInsertAfterIndex !== null && (pendingInsertAfterIndex < 0 || pendingInsertAfterIndex >= items.length)) pendingInsertAfterIndex = null;
+    if (wlInsertAfterSelect) {
+      wlInsertAfterSelect.innerHTML = '';
+      const endOpt = document.createElement('option');
+      endOpt.value = '';
+      endOpt.textContent = `位置：加在最後面（共 ${items.length} 檔）`;
+      wlInsertAfterSelect.appendChild(endOpt);
+      items.forEach((it, idx) => {
+        const opt = document.createElement('option');
+        opt.value = String(idx);
+        opt.textContent = `插在第 ${idx + 1} 檔「${it.label || it.symbol}」下方`;
+        wlInsertAfterSelect.appendChild(opt);
+      });
+      wlInsertAfterSelect.value = pendingInsertAfterIndex !== null ? String(pendingInsertAfterIndex) : '';
+    }
+    if (wlCancelInsertBtn) wlCancelInsertBtn.style.display = pendingInsertAfterIndex !== null ? 'inline-block' : 'none';
+    if (wlAddItemBtn) {
+      if (pendingInsertAfterIndex !== null && items[pendingInsertAfterIndex]) {
+        const anchor = items[pendingInsertAfterIndex];
+        wlAddItemBtn.textContent = `📥 確認插入「${anchor.label || anchor.symbol}」下方`;
+      } else {
+        wlAddItemBtn.textContent = '加入自選';
+      }
+    }
+  }
+
+  function startInsertAfterStock(groupId, afterIndex) {
+    const grp = watchlistGroups.find(g => g.id === groupId);
+    if (!grp || !Array.isArray(grp.items) || !grp.items[afterIndex]) return;
+    if (wlTargetGroupSelect) wlTargetGroupSelect.value = grp.id;
+    pendingInsertAfterIndex = afterIndex;
+    syncInsertControls();
+    renderWatchlistManagerModal();
+    if (wlLookupHint) {
+      const anchor = grp.items[afterIndex];
+      wlLookupHint.textContent = `📍 插入模式：將在「${grp.name}」第 ${afterIndex + 1} 檔「${anchor.label || anchor.symbol} (${anchor.symbol})」下方插入股票`;
+    }
+    if (wlAddSymInput) { wlAddSymInput.focus(); wlAddSymInput.select(); }
+    if (watchlistModal) watchlistModal.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  async function autoPreviewSymbolName(forceRefresh = false) {
+    if (!wlAddSymInput || !wlAddNameInput) return '';
+    const raw = wlAddSymInput.value.trim();
+    if (!raw) {
+      if (wlLookupHint) wlLookupHint.textContent = '';
+      return '';
+    }
+    const seq = ++lookupSeq;
+    const normSym = normalizeSymbolCode(raw);
+    if (forceRefresh) {
+      delete window.MarketAPI.nameCache[normSym];
+      delete window.MarketAPI.nameCache[raw.toUpperCase()];
+    }
+    if (wlLookupHint) wlLookupHint.textContent = `⏳ 正在查詢 ${normSym} 名稱...`;
+    const foundName = await window.MarketAPI.lookupSymbolName(raw, symbolSelect, favMap);
+    if (seq !== lookupSeq) return foundName;
+    if (foundName) {
+      wlAddNameInput.value = foundName;
+      if (wlLookupHint) wlLookupHint.textContent = `✅ 查詢結果：${foundName}（${normSym}）— 不改名可直接按「${wlAddItemBtn?.textContent || '加入自選'}」，或自行修改上方名稱後再加入`;
+    } else {
+      if (wlLookupHint) wlLookupHint.textContent = `⚠️ 查無「${normSym}」名稱，可手動輸入顯示名稱後再按「${wlAddItemBtn?.textContent || '加入自選'}」`;
+    }
+    return foundName;
+  }
+
+  function getFlatFavMap() {
+    const map = {};
+    watchlistGroups.forEach(g => {
+      (g.items || []).forEach(it => {
+        if (it.symbol && !map[it.symbol]) map[it.symbol] = it.label || it.symbol;
+      });
+    });
+    return map;
+  }
+
+  function getCurrentGroupCycleSymbols() {
+    ensureActiveGroupValid();
+    const allGroups = getAllGroupsIncludingBuiltin();
+    const activeGrp = allGroups.find(g => g.id === activeGroupId) || builtinMarketGroups[0] || { name: '內建市場標的', items: [] };
+    const list = [];
+    const seen = new Set();
+    (activeGrp.items || []).forEach(it => {
+      const sym = normalizeSymbolCode(it.symbol);
+      if (!sym || seen.has(sym)) return;
+      seen.add(sym);
+      list.push({ symbol: sym, label: it.label || sym, category: it.category || activeGrp.name });
+    });
+    return { group: activeGrp, list };
+  }
+
+  function cycleTimeframe(delta) {
+    let idx = TF_ORDER.indexOf(currentInterval);
+    if (idx === -1) idx = 2;
+    const nextIdx = Math.max(0, Math.min(TF_ORDER.length - 1, idx + delta));
+    const nextTf = TF_ORDER[nextIdx];
+    if (nextTf === currentInterval) return;
+    currentInterval = nextTf;
+    if (intervalSelect) intervalSelect.value = nextTf;
+    saveLastViewedState(currentSymbol, currentInterval);
+    statusBadge.style.color = '#90caf9';
+    statusBadge.textContent = `⏱️ ${currentName} → ${TF_NAMES[nextTf] || nextTf}`;
+    switchSymbol(currentSymbol, { preserveTimeRange: false });
+  }
+
+  function cycleWatchlistSymbol(delta) {
+    const { group: activeGrp, list: cycleList } = getCurrentGroupCycleSymbols();
+    if (!cycleList.length) {
+      statusBadge.style.color = '#ffeb3b';
+      statusBadge.textContent = `⚠️ 群組「${activeGrp.name}」目前沒有可循環切換的股票`;
+      return;
+    }
+    const curNorm = normalizeSymbolCode(currentSymbol);
+    let idx = cycleList.findIndex(item => item.symbol === curNorm);
+    if (idx === -1) idx = 0;
+    const nextIdx = (idx + delta + cycleList.length) % cycleList.length;
+    const nextItem = cycleList[nextIdx];
+    const dirLabel = delta > 0 ? '下一檔' : '上一檔';
+    statusBadge.style.color = '#90caf9';
+    statusBadge.textContent = `[${activeGrp.name}] ${dirLabel} [${nextIdx + 1}/${cycleList.length}] ${nextItem.label} (${TF_NAMES[currentInterval] || currentInterval})`;
+    switchSymbol(nextItem.symbol);
+  }
+
+  if (prevStockBtn) prevStockBtn.onclick = e => { e.preventDefault(); e.stopPropagation(); cycleWatchlistSymbol(-1); };
+  if (nextStockBtn) nextStockBtn.onclick = e => { e.preventDefault(); e.stopPropagation(); cycleWatchlistSymbol(1); };
+
+  function findWatchlistItem(symbol, groupId = null) {
+    const target = normalizeSymbolCode(symbol);
+    for (let gIdx = 0; gIdx < watchlistGroups.length; gIdx++) {
+      const grp = watchlistGroups[gIdx];
+      if (groupId && grp.id !== groupId) continue;
+      const items = grp.items || [];
+      const iIdx = items.findIndex(it => normalizeSymbolCode(it.symbol) === target);
+      if (iIdx !== -1) return { gIdx, iIdx, group: grp, item: items[iIdx] };
+    }
+    return null;
+  }
+
+  function findBuiltinWatchlistItem(symbol) {
+    const target = normalizeSymbolCode(symbol);
+    for (let gIdx = 0; gIdx < builtinMarketGroups.length; gIdx++) {
+      const grp = builtinMarketGroups[gIdx];
+      const items = grp.items || [];
+      const iIdx = items.findIndex(it => normalizeSymbolCode(it.symbol) === target);
+      if (iIdx !== -1) return { gIdx, iIdx, group: grp, item: items[iIdx] };
+    }
+    return null;
+  }
+
+  function saveLocalWatchlist() {
+    try { localStorage.setItem(WL_LOCAL_KEY, JSON.stringify(watchlistGroups)); } catch (e) {}
+  }
+
+  async function saveWatchlistGroups() {
+    favMap = getFlatFavMap();
+    saveLocalWatchlist();
+    renderWatchlistDropdown();
+    renderGroupSwitcherBar();
+    if (watchlistBackdrop?.classList.contains('open')) renderWatchlistManagerModal();
+    try {
+      await db.collection('user_settings').doc('watchlist_groups_v1').set({ groups: watchlistGroups, updatedAt: Date.now() }, { merge: true });
+      await db.collection('user_settings').doc('unified_group_order_v1').set({ order: getOrderedAllGroups().map(g => g.id), updatedAt: Date.now() }, { merge: true });
+    } catch (e) {
+      console.warn('同步自選分類失敗:', e);
+    }
+  }
+
+  function updateFavButtonState() {
+    if (!favBtn) return;
+    const found = findWatchlistItem(currentSymbol);
+    if (found) { favBtn.classList.add('active'); favBtn.textContent = '★ 已自選'; }
+    else { favBtn.classList.remove('active'); favBtn.textContent = '⭐ 自選'; }
+  }
+
+  function renderWatchlistDropdown() {
+    const prevVal = symbolSelect.value;
+    const legacyFavGroup = document.getElementById('fav-group');
+    if (legacyFavGroup) legacyFavGroup.remove();
+    symbolSelect.querySelectorAll('optgroup[data-custom-wl="1"]').forEach(el => el.remove());
+    const firstGroup = symbolSelect.querySelector('optgroup');
+    watchlistGroups.forEach(grp => {
+      const og = document.createElement('optgroup');
+      og.label = `⭐ ${grp.name}`;
+      og.dataset.customWl = '1';
+      (grp.items || []).forEach(it => {
+        const opt = document.createElement('option');
+        opt.value = it.symbol;
+        opt.textContent = it.label ? `${it.label} (${it.symbol})` : it.symbol;
+        og.appendChild(opt);
+      });
+      if (firstGroup) symbolSelect.insertBefore(og, firstGroup);
+      else symbolSelect.appendChild(og);
+    });
+    if (prevVal) symbolSelect.value = prevVal;
+    updateFavButtonState();
+  }
+
+  function renderWatchlistManagerModal() {
+    if (!wlGroupsContainer || !wlTargetGroupSelect) return;
+    const prevScrollTop = watchlistModal ? watchlistModal.scrollTop : 0;
+    const prevTarget = wlTargetGroupSelect.value;
+    wlTargetGroupSelect.innerHTML = '';
+    watchlistGroups.forEach(grp => {
+      const opt = document.createElement('option');
+      opt.value = grp.id;
+      opt.textContent = grp.name;
+      wlTargetGroupSelect.appendChild(opt);
+    });
+    if (prevTarget && watchlistGroups.some(g => g.id === prevTarget)) wlTargetGroupSelect.value = prevTarget;
+    syncInsertControls();
+    wlGroupsContainer.innerHTML = '';
+    const orderedGroups = getOrderedAllGroups();
+
+    orderedGroups.forEach((grp, allIdx) => {
+      if (grp.isBuiltin) {
+        const bGrp = builtinMarketGroups.find(g => g.id === grp.id) || grp;
+        const builtinCard = document.createElement('div'); builtinCard.className = 'wl-group-card';
+        const bHead = document.createElement('div'); bHead.className = 'wl-group-head';
+        const bTitle = document.createElement('div'); bTitle.className = 'wl-group-title'; bTitle.textContent = `${bGrp.name}（固定內建 · ${(bGrp.items || []).length}）`;
+        const bActions = document.createElement('div'); bActions.className = 'wl-group-actions';
+
+        const bUpBtn = document.createElement('button'); bUpBtn.className = 'wl-mini-btn'; bUpBtn.textContent = '↑ 群組前移'; bUpBtn.disabled = allIdx === 0;
+        bUpBtn.onclick = async () => { const next = [...orderedGroups]; [next[allIdx - 1], next[allIdx]] = [next[allIdx], next[allIdx - 1]]; await saveUnifiedGroupOrder(next); };
+
+        const bDownBtn = document.createElement('button'); bDownBtn.className = 'wl-mini-btn'; bDownBtn.textContent = '↓ 群組後移'; bDownBtn.disabled = allIdx === orderedGroups.length - 1;
+        bDownBtn.onclick = async () => { const next = [...orderedGroups]; [next[allIdx + 1], next[allIdx]] = [next[allIdx], next[allIdx + 1]]; await saveUnifiedGroupOrder(next); };
+
+        const bSwitchBtn = document.createElement('button'); bSwitchBtn.className = 'wl-mini-btn'; bSwitchBtn.textContent = '▶ 切至此群組第1檔';
+        bSwitchBtn.onclick = () => { watchlistBackdrop.classList.remove('open'); switchToGroupFirstStock(bGrp.id); };
+
+        bActions.append(bUpBtn, bDownBtn, bSwitchBtn); bHead.append(bTitle, bActions); builtinCard.appendChild(bHead);
+        const bItemsWrap = document.createElement('div'); bItemsWrap.className = 'wl-items';
+        (bGrp.items || []).forEach((it, iIdx) => {
+          const row = document.createElement('div'); row.className = 'wl-item-row';
+          const left = document.createElement('div'); left.className = 'wl-item-left';
+          const badge = document.createElement('span'); badge.className = 'wl-sym-badge'; badge.textContent = `${iIdx + 1}. ${it.symbol}`;
+          badge.onclick = () => { activeGroupId = bGrp.id; renderGroupSwitcherBar(); watchlistBackdrop.classList.remove('open'); switchSymbol(it.symbol); };
+          const nameSpan = document.createElement('span'); nameSpan.className = 'wl-name-text'; nameSpan.textContent = it.label || it.symbol;
+          left.append(badge, nameSpan); row.appendChild(left); bItemsWrap.appendChild(row);
+        });
+        builtinCard.appendChild(bItemsWrap); wlGroupsContainer.appendChild(builtinCard);
+        return;
+      }
+
+      const wGrp = watchlistGroups.find(g => g.id === grp.id) || grp;
+      const gIdx = watchlistGroups.findIndex(g => g.id === wGrp.id);
+      const card = document.createElement('div'); card.className = 'wl-group-card';
+      const head = document.createElement('div'); head.className = 'wl-group-head';
+      const titleBox = document.createElement('div'); titleBox.className = 'wl-group-title'; titleBox.textContent = `${wGrp.name}（${(wGrp.items || []).length}）`;
+      const actions = document.createElement('div'); actions.className = 'wl-group-actions';
+
+      const btnSwitchGrp = document.createElement('button'); btnSwitchGrp.className = 'wl-mini-btn'; btnSwitchGrp.textContent = '▶ 切至此群組第1檔';
+      btnSwitchGrp.onclick = () => { watchlistBackdrop.classList.remove('open'); switchToGroupFirstStock(wGrp.id); };
+
+      const btnUpGrp = document.createElement('button'); btnUpGrp.className = 'wl-mini-btn'; btnUpGrp.textContent = '↑ 族群上移'; btnUpGrp.disabled = allIdx === 0;
+      btnUpGrp.onclick = async () => { const next = [...orderedGroups]; [next[allIdx - 1], next[allIdx]] = [next[allIdx], next[allIdx - 1]]; await saveUnifiedGroupOrder(next); };
+
+      const btnDownGrp = document.createElement('button'); btnDownGrp.className = 'wl-mini-btn'; btnDownGrp.textContent = '↓ 族群下移'; btnDownGrp.disabled = allIdx === orderedGroups.length - 1;
+      btnDownGrp.onclick = async () => { const next = [...orderedGroups]; [next[allIdx + 1], next[allIdx]] = [next[allIdx], next[allIdx + 1]]; await saveUnifiedGroupOrder(next); };
+
+      const btnRenameGrp = document.createElement('button'); btnRenameGrp.className = 'wl-mini-btn'; btnRenameGrp.textContent = '✏️ 改族群名';
+      btnRenameGrp.onclick = async () => { const nextName = prompt('請輸入新的族群名稱：', wGrp.name); if (!nextName || !nextName.trim()) return; wGrp.name = nextName.trim(); await saveWatchlistGroups(); };
+
+      const btnDelGrp = document.createElement('button'); btnDelGrp.className = 'wl-mini-btn danger'; btnDelGrp.textContent = '🗑️ 刪族群';
+      btnDelGrp.onclick = async () => {
+        if (!confirm(`確定要刪除整個「${wGrp.name}」族群及其內部清單嗎？`)) return;
+        if (gIdx !== -1) watchlistGroups.splice(gIdx, 1);
+        unifiedGroupOrder = unifiedGroupOrder.filter(id => id !== wGrp.id); saveLocalUnifiedOrder();
+        if (watchlistGroups.length === 0) {
+          const fallbackGrp = { id: 'grp_' + Date.now(), name: '預設自選', items: [] };
+          watchlistGroups.push(fallbackGrp); unifiedGroupOrder.push(fallbackGrp.id); saveLocalUnifiedOrder();
+        }
+        if (activeGroupId === wGrp.id) activeGroupId = getFallbackBuiltinGroupId();
+        pendingInsertAfterIndex = null; await saveWatchlistGroups();
+      };
+
+      actions.append(btnSwitchGrp, btnUpGrp, btnDownGrp, btnRenameGrp, btnDelGrp);
+      head.append(titleBox, actions); card.appendChild(head);
+
+      const itemsWrap = document.createElement('div'); itemsWrap.className = 'wl-items';
+      if (!wGrp.items || wGrp.items.length === 0) {
+        const empty = document.createElement('div'); empty.className = 'wl-empty-tip';
+        empty.textContent = '此族群目前尚無股票，可從上方輸入代號查詢後加入，或由其他族群移動過來。';
+        itemsWrap.appendChild(empty);
+      } else {
+        wGrp.items.forEach((it, iIdx) => {
+          const isAnchor = wlTargetGroupSelect.value === wGrp.id && pendingInsertAfterIndex === iIdx;
+          const row = document.createElement('div'); row.className = 'wl-item-row';
+          if (isAnchor) { row.style.outline = '1px solid #ffeb3b'; row.style.background = 'rgba(255, 235, 59, 0.08)'; }
+
+          const left = document.createElement('div'); left.className = 'wl-item-left';
+          const badge = document.createElement('span'); badge.className = 'wl-sym-badge'; badge.textContent = `${iIdx + 1}. ${it.symbol}`;
+          badge.onclick = () => { activeGroupId = wGrp.id; renderGroupSwitcherBar(); watchlistBackdrop.classList.remove('open'); switchSymbol(it.symbol); };
+
+          const nameSpan = document.createElement('span'); nameSpan.className = 'wl-name-text'; nameSpan.textContent = it.label || it.symbol;
+          nameSpan.onclick = async () => {
+            const nextLabel = prompt(`修改 ${it.symbol} 的顯示名稱：`, it.label || it.symbol);
+            if (nextLabel === null) return;
+            it.label = nextLabel.trim() || it.symbol;
+            if (normalizeSymbolCode(currentSymbol) === normalizeSymbolCode(it.symbol)) {
+              currentName = it.label; if (lastCandles.length) updateLegends(lastCandles.at(-1)); updateStatusText();
+            }
+            await saveWatchlistGroups();
+          };
+          left.append(badge, nameSpan);
+
+          const btns = document.createElement('div'); btns.className = 'wl-item-btns';
+          const btnInsertBelow = document.createElement('button'); btnInsertBelow.className = 'wl-mini-btn';
+          btnInsertBelow.textContent = isAnchor ? '📍 插入此處下方中' : '＋往下插入';
+          if (isAnchor) { btnInsertBelow.style.borderColor = '#ffeb3b'; btnInsertBelow.style.color = '#ffeb3b'; }
+          btnInsertBelow.onclick = () => startInsertAfterStock(wGrp.id, iIdx);
+
+          const btnUp = document.createElement('button'); btnUp.className = 'wl-mini-btn'; btnUp.textContent = '↑'; btnUp.disabled = iIdx === 0;
+          btnUp.onclick = async () => {
+            [wGrp.items[iIdx - 1], wGrp.items[iIdx]] = [wGrp.items[iIdx], wGrp.items[iIdx - 1]];
+            if (wlTargetGroupSelect.value === wGrp.id && pendingInsertAfterIndex !== null) {
+              if (pendingInsertAfterIndex === iIdx) pendingInsertAfterIndex = iIdx - 1;
+              else if (pendingInsertAfterIndex === iIdx - 1) pendingInsertAfterIndex = iIdx;
+            }
+            await saveWatchlistGroups();
+          };
+
+          const btnDown = document.createElement('button'); btnDown.className = 'wl-mini-btn'; btnDown.textContent = '↓'; btnDown.disabled = iIdx === wGrp.items.length - 1;
+          btnDown.onclick = async () => {
+            [wGrp.items[iIdx + 1], wGrp.items[iIdx]] = [wGrp.items[iIdx], wGrp.items[iIdx + 1]];
+            if (wlTargetGroupSelect.value === wGrp.id && pendingInsertAfterIndex !== null) {
+              if (pendingInsertAfterIndex === iIdx) pendingInsertAfterIndex = iIdx + 1;
+              else if (pendingInsertAfterIndex === iIdx + 1) pendingInsertAfterIndex = iIdx;
+            }
+            await saveWatchlistGroups();
+          };
+
+          const btnRename = document.createElement('button'); btnRename.className = 'wl-mini-btn'; btnRename.textContent = '改名';
+          btnRename.onclick = async () => {
+            const nextLabel = prompt(`修改 ${it.symbol} 的顯示名稱：`, it.label || it.symbol);
+            if (nextLabel === null) return;
+            it.label = nextLabel.trim() || it.symbol;
+            if (normalizeSymbolCode(currentSymbol) === normalizeSymbolCode(it.symbol)) {
+              currentName = it.label; if (lastCandles.length) updateLegends(lastCandles.at(-1)); updateStatusText();
+            }
+            await saveWatchlistGroups();
+          };
+
+          if (watchlistGroups.length > 1) {
             const moveSelect = document.createElement('select'); moveSelect.className = 'wl-mini-btn';
             watchlistGroups.forEach(targetG => {
               const opt = document.createElement('option'); opt.value = targetG.id; opt.textContent = `移至: ${targetG.name}`;
