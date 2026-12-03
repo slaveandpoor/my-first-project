@@ -67,7 +67,7 @@ window.MarketAPI = {
     if (!cleanRaw) return '';
 
     const candidates = /^[0-9]{4,6}[A-Z]?$/.test(cleanRaw)
-      ? [`${cleanRaw}.TW`, `${cleanRaw}.TWO`]
+      ? [`${cleanRaw}.TWO`, `${cleanRaw}.TW`]
       : [cleanRaw];
 
     for (const sym of candidates) {
