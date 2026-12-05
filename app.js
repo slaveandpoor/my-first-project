@@ -335,7 +335,7 @@ function initApp() {
 
   function saveLastViewedState(sym = currentSymbol, intv = currentInterval) {
     try {
-      const cleanSym = String(sym || '').trim().toUpperCase();
+      const cleanSym = normalizeSymbolCode(sym);
       const cleanIntv = TF_ORDER.includes(intv) ? intv : '1d';
       if (!cleanSym) return;
       localStorage.setItem(LAST_VIEWED_LOCAL_KEY, JSON.stringify({
@@ -350,7 +350,7 @@ function initApp() {
     try {
       const raw = JSON.parse(localStorage.getItem(LAST_VIEWED_LOCAL_KEY) || 'null');
       if (!raw || typeof raw !== 'object') return null;
-      const sym = String(raw.symbol || '').trim().toUpperCase();
+      const sym = normalizeSymbolCode(raw.symbol);
       const intv = TF_ORDER.includes(raw.interval) ? raw.interval : null;
       if (!sym) return null;
       return { symbol: sym, interval: intv };
@@ -687,7 +687,11 @@ function initApp() {
 
   const cloneDefaultWatchlist = () => JSON.parse(JSON.stringify(DEFAULT_WATCHLIST_GROUPS));
   const normalizeSymbolCode = raw => {
+    if (window.MarketAPI && typeof window.MarketAPI.normalizeTickerAlias === 'function') {
+      return window.MarketAPI.normalizeTickerAlias(raw);
+    }
     let s = String(raw || '').trim().toUpperCase();
+    if (s === 'MKS') s = 'MKSI';
     if (/^\d{4,6}$/.test(s)) s += '.TW';
     return s;
   };
@@ -937,15 +941,18 @@ function initApp() {
     const upperRaw = raw.toUpperCase();
     const guessSym = normalizeSymbolCode(raw);
     if (forceRefresh) {
-      delete window.MarketAPI.nameCache[guessSym];
-      delete window.MarketAPI.nameCache[`${upperRaw}.TWO`];
-      delete window.MarketAPI.nameCache[`${upperRaw}.TW`];
-      delete window.MarketAPI.nameCache[upperRaw];
+      [guessSym, upperRaw, `${upperRaw}.TWO`, `${upperRaw}.TW`].forEach(k => {
+        if (k) delete window.MarketAPI.nameCache[k];
+      });
     }
-    if (wlLookupHint) wlLookupHint.textContent = `⏳ 正在查詢 ${upperRaw} 名稱與上市櫃市場...`;
+    if (wlLookupHint) {
+      wlLookupHint.textContent = guessSym !== upperRaw
+        ? `⏳ 正在查詢 ${upperRaw}（對應代碼 ${guessSym}）名稱與市場...`
+        : `⏳ 正在查詢 ${upperRaw} 名稱與上市櫃市場...`;
+    }
     const meta = await window.MarketAPI.lookupSymbolNameWithMeta(raw, symbolSelect, favMap);
     if (seq !== lookupSeq) return meta;
-    const resolvedSym = meta.symbol || guessSym;
+    const resolvedSym = normalizeSymbolCode(meta.symbol || guessSym);
     const foundName = meta.name || '';
     if (foundName) {
       wlAddNameInput.value = foundName;
@@ -960,7 +967,8 @@ function initApp() {
     const map = {};
     watchlistGroups.forEach(g => {
       (g.items || []).forEach(it => {
-        if (it.symbol && !map[it.symbol]) map[it.symbol] = it.label || it.symbol;
+        const sym = normalizeSymbolCode(it.symbol);
+        if (sym && !map[sym]) map[sym] = it.label || sym;
       });
     });
     return map;
@@ -1065,7 +1073,7 @@ function initApp() {
   }
 
   function renderWatchlistDropdown() {
-    const prevVal = symbolSelect.value;
+    const prevVal = normalizeSymbolCode(symbolSelect.value);
     const legacyFavGroup = document.getElementById('fav-group');
     if (legacyFavGroup) legacyFavGroup.remove();
     symbolSelect.querySelectorAll('optgroup[data-custom-wl="1"]').forEach(el => el.remove());
@@ -1075,15 +1083,16 @@ function initApp() {
       og.label = `⭐ ${grp.name}`;
       og.dataset.customWl = '1';
       (grp.items || []).forEach(it => {
+        const normSym = normalizeSymbolCode(it.symbol);
         const opt = document.createElement('option');
-        opt.value = it.symbol;
-        opt.textContent = it.label ? `${it.label} (${it.symbol})` : it.symbol;
+        opt.value = normSym;
+        opt.textContent = it.label ? `${it.label} (${normSym})` : normSym;
         og.appendChild(opt);
       });
       if (firstGroup) symbolSelect.insertBefore(og, firstGroup);
       else symbolSelect.appendChild(og);
     });
-    if (prevVal) symbolSelect.value = prevVal;
+    if (prevVal && symbolSelect.querySelector(`option[value="${prevVal}"]`)) symbolSelect.value = prevVal;
     updateFavButtonState();
   }
 
@@ -1280,7 +1289,7 @@ function initApp() {
   let lastTapInfo = { time: 0, target: null };
 
   const lastViewedInit = loadLastViewedState();
-  let currentSymbol = lastViewedInit?.symbol || symbolSelect.value;
+  let currentSymbol = normalizeSymbolCode(lastViewedInit?.symbol || symbolSelect.value);
   let currentName = '台積電';
   let currentInterval = lastViewedInit?.interval || intervalSelect.value;
   if (intervalSelect && TF_ORDER.includes(currentInterval)) intervalSelect.value = currentInterval;
@@ -3942,11 +3951,18 @@ function initApp() {
   }
 
   async function loadData(sym, intv, silent = false) {
-    if (!silent) { statusBadge.style.color = '#ffeb3b'; statusBadge.textContent = `⏳ 搜尋 ${sym}...`; }
+    const querySym = normalizeSymbolCode(sym);
+    if (!silent) {
+      statusBadge.style.color = '#ffeb3b';
+      statusBadge.textContent = querySym !== String(sym || '').trim().toUpperCase()
+        ? `⏳ 搜尋 ${sym}（對應 ${querySym}）...`
+        : `⏳ 搜尋 ${querySym}...`;
+    }
     try {
-      const res = await window.MarketAPI.fetchCandles(sym, intv, silent);
+      const res = await window.MarketAPI.fetchCandles(querySym, intv, silent);
+      const resolvedSym = normalizeSymbolCode(res.sym || querySym);
       if (!silent) {
-        currentSymbol = res.sym;
+        currentSymbol = resolvedSym;
         saveLastViewedState(currentSymbol, currentInterval);
         lastCandles = window.MarketAPI.normalizeCandlesForInterval(res.data, intv);
         const customMatch = findWatchlistItem(currentSymbol);
@@ -3972,7 +3988,7 @@ function initApp() {
   }
 
   function switchSymbol(s, options = {}) {
-    const clean = s.trim().toUpperCase();
+    const clean = normalizeSymbolCode(s);
     if (!clean) return;
     const { preserveTimeRange = true } = options;
     if (preserveTimeRange && lastCandles.length) {
@@ -4148,16 +4164,16 @@ function initApp() {
       pushUndoSnapshot();
       await docRef.set({
         interval: currentInterval,
-        shapes: firebase.firestore.FieldValue.arrayUnion({ id: Date.now(), interval: currentInterval, type: 'vline', p1: pt, color, lineWidth })
+        shapes: firebase.firestore.FieldValue.arrayUnion({ id: Date.now(), interval: currentInterval, type: 'vline', p1: pt, p2: pt, color, lineWidth })
       }, { merge: true });
-      updateStatusText();
-      return;
+      updateStatusText(); return;
     }
 
     if (!pendingPoint) {
-      pendingPoint = pt; hoverPoint = pt; renderDrawings(); updateStatusText();
+      pendingPoint = pt; hoverPoint = pt; updateStatusText(); renderDrawings();
     } else {
-      const p1 = pendingPoint, p2 = pt; pendingPoint = null; hoverPoint = null; renderDrawings();
+      const p1 = pendingPoint, p2 = pt;
+      pendingPoint = null; hoverPoint = null;
       if (tool === 'textBox') { openCreateNoteModal(p1, p2); return; }
       const newShape = { id: Date.now(), interval: currentInterval, type: tool, p1, p2, color, lineWidth };
       if (tool === 'rect') {
@@ -4179,146 +4195,154 @@ function initApp() {
       const sym = normalizeSymbolCode(currentSymbol);
       const existing = findWatchlistItem(sym);
       if (existing) {
-        if (!confirm(`確定要從「${existing.group.name}」移除 ${existing.item.label || sym} (${sym}) 嗎？`)) return;
         existing.group.items.splice(existing.iIdx, 1);
+        if (wlTargetGroupSelect?.value === existing.group.id && pendingInsertAfterIndex !== null) {
+          if (pendingInsertAfterIndex === existing.iIdx) pendingInsertAfterIndex = null;
+          else if (pendingInsertAfterIndex > existing.iIdx) pendingInsertAfterIndex -= 1;
+        }
         await saveWatchlistGroups();
-        statusBadge.style.color = '#90caf9';
-        statusBadge.textContent = `🗑️ 已自「${existing.group.name}」移除 ${existing.item.label || sym}`;
+        statusBadge.style.color = '#90caf9'; statusBadge.textContent = `☆ 已從「${existing.group.name}」移除 ${sym}`;
         return;
       }
-      const builtinMatch = findBuiltinWatchlistItem(sym);
-      const labelToSave = (currentName && currentName !== sym) ? currentName : (builtinMatch?.item?.label || await window.MarketAPI.fetchChineseName(sym, symbolSelect, favMap));
-      const targetGroup = watchlistGroups.find(g => g.id === activeGroupId) || watchlistGroups[0];
-      if (!targetGroup) return;
-      if (!targetGroup.items) targetGroup.items = [];
-      targetGroup.items.push({ symbol: sym, label: labelToSave });
+      const targetGrp = watchlistGroups.find(g => g.id === activeGroupId) || watchlistGroups[0] || { id: 'grp_' + Date.now(), name: '我的自選股', items: [] };
+      if (!watchlistGroups.includes(targetGrp)) { watchlistGroups.push(targetGrp); unifiedGroupOrder.push(targetGrp.id); saveLocalUnifiedOrder(); }
+      const label = currentName && currentName !== sym ? currentName : sym;
+      targetGrp.items.push({ symbol: sym, label });
+      activeGroupId = targetGrp.id;
       await saveWatchlistGroups();
-      statusBadge.style.color = '#4caf50';
-      statusBadge.textContent = `⭐ 已加入「${targetGroup.name}」：${labelToSave} (${sym})`;
+      statusBadge.style.color = '#ffeb3b'; statusBadge.textContent = `★ 已加入「${targetGrp.name}」：${label} (${sym})`;
     };
   }
 
-  if (manageFavBtn && watchlistBackdrop) {
+  if (manageFavBtn) {
     manageFavBtn.onclick = () => {
-      pendingInsertAfterIndex = null;
-      if (wlLookupHint) wlLookupHint.textContent = '';
+      if (!watchlistGroups.length) watchlistGroups = cloneDefaultWatchlist();
+      if (wlTargetGroupSelect && !watchlistGroups.some(g => g.id === wlTargetGroupSelect.value)) {
+        wlTargetGroupSelect.value = watchlistGroups.find(g => g.id === activeGroupId)?.id || watchlistGroups[0].id;
+      }
       renderWatchlistManagerModal();
+      if (wlLookupHint) wlLookupHint.textContent = '';
       watchlistBackdrop.classList.add('open');
-      setTimeout(() => wlAddSymInput?.focus(), 30);
     };
   }
-  if (closeWlBtn && watchlistBackdrop) closeWlBtn.onclick = () => { pendingInsertAfterIndex = null; watchlistBackdrop.classList.remove('open'); };
-  if (watchlistBackdrop) watchlistBackdrop.onclick = e => { if (e.target === watchlistBackdrop) { pendingInsertAfterIndex = null; watchlistBackdrop.classList.remove('open'); } };
+  if (closeWlBtn) closeWlBtn.onclick = () => watchlistBackdrop.classList.remove('open');
+  if (watchlistBackdrop) watchlistBackdrop.onclick = e => { if (e.target === watchlistBackdrop) watchlistBackdrop.classList.remove('open'); };
 
-  if (wlAddGroupBtn && wlNewGroupInput) {
-    const createGroupHandler = async () => {
-      const gName = wlNewGroupInput.value.trim();
-      if (!gName) return;
-      const newGrp = { id: 'grp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), name: gName, items: [] };
-      watchlistGroups.push(newGrp);
-      const nextUnified = [...getOrderedAllGroups(), { ...newGrp, isBuiltin: false }];
-      await saveUnifiedGroupOrder(nextUnified);
-      wlNewGroupInput.value = '';
-      if (wlTargetGroupSelect) { wlTargetGroupSelect.value = newGrp.id; pendingInsertAfterIndex = null; syncInsertControls(); }
+  if (wlAddGroupBtn) {
+    wlAddGroupBtn.onclick = async () => {
+      const name = wlNewGroupInput.value.trim();
+      if (!name) return;
+      const newGrp = { id: 'grp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), name, items: [] };
+      watchlistGroups.push(newGrp); unifiedGroupOrder.push(newGrp.id); saveLocalUnifiedOrder();
+      activeGroupId = newGrp.id; wlNewGroupInput.value = '';
+      await saveWatchlistGroups();
+      wlTargetGroupSelect.value = newGrp.id; pendingInsertAfterIndex = null; syncInsertControls(); renderWatchlistManagerModal();
     };
-    wlAddGroupBtn.onclick = createGroupHandler;
-    wlNewGroupInput.onkeydown = e => { if (e.key === 'Enter') createGroupHandler(); };
+  }
+
+  if (wlNewGroupInput) {
+    wlNewGroupInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); wlAddGroupBtn?.click(); } });
   }
 
   if (wlTargetGroupSelect) {
-    wlTargetGroupSelect.onchange = () => { pendingInsertAfterIndex = null; syncInsertControls(); renderWatchlistManagerModal(); };
+    wlTargetGroupSelect.onchange = () => {
+      if (wlTargetGroupSelect.value) activeGroupId = wlTargetGroupSelect.value;
+      pendingInsertAfterIndex = null; syncInsertControls(); renderWatchlistManagerModal(); renderGroupSwitcherBar();
+    };
   }
-  if (wlInsertAfterSelect) {
-    wlInsertAfterSelect.onchange = () => { pendingInsertAfterIndex = wlInsertAfterSelect.value === '' ? null : Number(wlInsertAfterSelect.value); syncInsertControls(); renderWatchlistManagerModal(); };
-  }
+
   if (wlCancelInsertBtn) {
-    wlCancelInsertBtn.onclick = () => { pendingInsertAfterIndex = null; syncInsertControls(); renderWatchlistManagerModal(); if (wlLookupHint) wlLookupHint.textContent = ''; };
+    wlCancelInsertBtn.onclick = () => {
+      pendingInsertAfterIndex = null; syncInsertControls(); renderWatchlistManagerModal();
+      if (wlLookupHint) wlLookupHint.textContent = '已取消插入位置，目前將加在族群最後面';
+    };
   }
 
-  if (wlLookupNameBtn) wlLookupNameBtn.onclick = async () => { await autoPreviewSymbolName(true); };
+  let lookupTimer = null;
   if (wlAddSymInput) {
-    let previewTimer = null;
-    wlAddSymInput.oninput = () => {
-      clearTimeout(previewTimer);
-      const val = wlAddSymInput.value.trim();
-      if (!val) { if (wlLookupHint) wlLookupHint.textContent = ''; return; }
-      previewTimer = setTimeout(() => { autoPreviewSymbolName(false); }, 350);
-    };
-    wlAddSymInput.onkeydown = async e => {
-      if (e.key === 'Enter') { e.preventDefault(); clearTimeout(previewTimer); await autoPreviewSymbolName(false); wlAddNameInput?.focus(); }
-    };
+    wlAddSymInput.addEventListener('input', () => {
+      clearTimeout(lookupTimer);
+      lookupTimer = setTimeout(() => autoPreviewSymbolName(false), 350);
+    });
+    wlAddSymInput.addEventListener('keydown', async e => {
+      if (e.key === 'Enter') {
+        e.preventDefault(); clearTimeout(lookupTimer);
+        await autoPreviewSymbolName(false); wlAddItemBtn?.click();
+      }
+    });
   }
 
-  if (wlAddItemBtn && wlAddSymInput) {
+  if (wlLookupNameBtn) wlLookupNameBtn.onclick = async () => { clearTimeout(lookupTimer); await autoPreviewSymbolName(true); };
+
+  if (wlAddItemBtn) {
     wlAddItemBtn.onclick = async () => {
       const rawSym = wlAddSymInput.value.trim();
       if (!rawSym) return;
-      let sym = normalizeSymbolCode(rawSym);
-      let customLabel = wlAddNameInput?.value.trim() || '';
-      if (!customLabel || /^\d{4,6}$/.test(rawSym.trim())) {
-        const meta = await autoPreviewSymbolName(false);
-        if (meta.symbol) sym = meta.symbol;
-        if (!customLabel && meta.name) {
-          customLabel = meta.name;
-          if (wlAddNameInput) wlAddNameInput.value = customLabel;
-        }
-      }
-      const label = customLabel || sym;
-      const grp = watchlistGroups.find(g => g.id === wlTargetGroupSelect?.value) || watchlistGroups[0];
+      const grpId = wlTargetGroupSelect.value || watchlistGroups[0]?.id;
+      const grp = watchlistGroups.find(g => g.id === grpId);
       if (!grp) return;
-      if (!grp.items) grp.items = [];
 
-      const existingInTargetIdx = grp.items.findIndex(it => normalizeSymbolCode(it.symbol) === sym);
-      if (existingInTargetIdx !== -1) {
-        grp.items[existingInTargetIdx].label = label;
-        if (pendingInsertAfterIndex !== null) {
-          const [moved] = grp.items.splice(existingInTargetIdx, 1);
-          const adjustedIdx = existingInTargetIdx < pendingInsertAfterIndex ? pendingInsertAfterIndex : pendingInsertAfterIndex + 1;
-          const insertAt = Math.max(0, Math.min(grp.items.length, adjustedIdx));
-          grp.items.splice(insertAt, 0, moved);
-          pendingInsertAfterIndex = null;
-        }
+      let sym = normalizeSymbolCode(rawSym);
+      let name = wlAddNameInput.value.trim();
+      if (!name) {
+        const meta = await window.MarketAPI.lookupSymbolNameWithMeta(rawSym, symbolSelect, favMap);
+        sym = normalizeSymbolCode(meta.symbol || sym);
+        name = meta.name || sym;
+      }
+
+      const duplicate = findWatchlistItem(sym, grp.id);
+      if (duplicate) {
+        duplicate.item.label = name; pendingInsertAfterIndex = null;
+        await saveWatchlistGroups();
+        if (wlLookupHint) wlLookupHint.textContent = `ℹ️ ${sym} 已存在於「${grp.name}」，已更新名稱為「${name}」`;
+        return;
+      }
+
+      const newEntry = { symbol: sym, label: name };
+      if (pendingInsertAfterIndex !== null && pendingInsertAfterIndex >= 0 && pendingInsertAfterIndex < grp.items.length) {
+        grp.items.splice(pendingInsertAfterIndex + 1, 0, newEntry);
+        if (wlLookupHint) wlLookupHint.textContent = `✅ 已於「${grp.name}」第 ${pendingInsertAfterIndex + 1} 檔下方插入 ${name} (${sym})`;
+        pendingInsertAfterIndex = null;
       } else {
-        const newItem = { symbol: sym, label };
-        if (pendingInsertAfterIndex !== null) {
-          const insertAt = Math.max(0, Math.min(grp.items.length, pendingInsertAfterIndex + 1));
-          grp.items.splice(insertAt, 0, newItem);
-          pendingInsertAfterIndex = null;
-        } else {
-          grp.items.push(newItem);
-        }
+        grp.items.push(newEntry);
+        if (wlLookupHint) wlLookupHint.textContent = `✅ 已加入「${grp.name}」：${name} (${sym})`;
       }
 
-      if (normalizeSymbolCode(currentSymbol) === sym) {
-        currentName = label;
-        if (lastCandles.length) updateLegends(lastCandles.at(-1));
-        updateStatusText();
-      }
+      activeGroupId = grp.id; wlAddSymInput.value = ''; wlAddNameInput.value = '';
       await saveWatchlistGroups();
-      wlAddSymInput.value = '';
-      if (wlAddNameInput) wlAddNameInput.value = '';
-      if (wlLookupHint) wlLookupHint.textContent = `✅ 已更新「${grp.name}」：${label} (${sym})`;
     };
   }
 
-  symbolSelect.onchange = e => {
-    const chosen = e.target.value;
-    const matchedWl = findWatchlistItem(chosen);
-    const matchedBuiltin = findBuiltinWatchlistItem(chosen);
-    if (matchedWl) { activeGroupId = matchedWl.group.id; renderGroupSwitcherBar(); }
-    else if (matchedBuiltin) { activeGroupId = matchedBuiltin.group.id; renderGroupSwitcherBar(); }
+  symbolSelect.onchange = () => {
+    const chosen = normalizeSymbolCode(symbolSelect.value);
+    if (!chosen) return;
+    customInput.value = '';
+    const customMatch = findWatchlistItem(chosen);
+    const builtinMatch = findBuiltinWatchlistItem(chosen);
+    activeGroupId = customMatch ? customMatch.group.id : (builtinMatch ? builtinMatch.group.id : getFallbackBuiltinGroupId());
+    renderGroupSwitcherBar();
     switchSymbol(chosen);
   };
-  intervalSelect.onchange = e => {
-    currentInterval = e.target.value;
+
+  intervalSelect.onchange = () => {
+    currentInterval = intervalSelect.value;
     saveLastViewedState(currentSymbol, currentInterval);
     switchSymbol(currentSymbol, { preserveTimeRange: false });
   };
-  searchBtn.onclick = () => { if (customInput.value.trim()) switchSymbol(customInput.value.trim()); };
-  customInput.onkeydown = e => { if (e.key === 'Enter' && customInput.value.trim()) switchSymbol(customInput.value.trim()); };
-  toggleMa.onchange = () => { applyVisibility(); if (lastCandles.length) updateLegends(lastCandles.at(-1)); };
-  toggleBb.onchange = () => { applyVisibility(); if (lastCandles.length) updateLegends(lastCandles.at(-1)); };
-  toggleDeduct.onchange = () => { updateDeductionMarkers(); if (lastCandles.length) updateLegends(lastCandles.at(-1)); };
+
+  toggleMa.onchange = () => { applyVisibility(); if (lastCandles.length) updateLegends(lastCandles[keyboardBarIndex >= 0 ? keyboardBarIndex : lastCandles.length - 1]); };
+  toggleBb.onchange = () => { applyVisibility(); if (lastCandles.length) updateLegends(lastCandles[keyboardBarIndex >= 0 ? keyboardBarIndex : lastCandles.length - 1]); };
+  toggleDeduct.onchange = () => { updateDeductionMarkers(); };
+
+  const handleCustomSearch = () => {
+    const raw = customInput.value.trim();
+    if (!raw) return;
+    const normalized = normalizeSymbolCode(raw);
+    if (normalized !== raw.toUpperCase()) customInput.value = normalized;
+    switchSymbol(normalized);
+  };
+  searchBtn.onclick = handleCustomSearch;
+  customInput.onkeydown = e => { if (e.key === 'Enter') handleCustomSearch(); };
 
   switchSymbol(currentSymbol);
 }
