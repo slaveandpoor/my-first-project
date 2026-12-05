@@ -77,6 +77,27 @@ window.MarketAPI = {
     return `${cleanRaw}.TW`;
   },
 
+  async searchFallbackSymbol(rawQuery) {
+    const cleaned = String(rawQuery || '').trim();
+    if (!cleaned) return '';
+    try {
+      const sUrl = 'https://' + 'query1.finance.yahoo' + `.com/v1/finance/search?q=${encodeURIComponent(cleaned)}"esCount=5&newsCount=0`;
+      const res = await this.fetchWithTimeout(this.worker + encodeURIComponent(sUrl), {}, 3500);
+      if (!res.ok) return '';
+      const json = await res.json();
+      const quotes = Array.isArray(json?.quotes) ? json.quotes : [];
+      const first = quotes.find(q => q && q.symbol) || quotes[0];
+      const sym = String(first?.symbol || '').trim().toUpperCase();
+      const foundName = String(first?.shortname || first?.longname || '').trim();
+      if (sym && foundName && !this.nameCache[sym]) {
+        this.nameCache[sym] = foundName;
+      }
+      return sym;
+    } catch (e) {
+      return '';
+    }
+  },
+
   async lookupSymbolNameWithMeta(rawSym, selectEl, favMap) {
     const cleanRaw = String(rawSym || '').trim().toUpperCase();
     if (!cleanRaw) return { symbol: '', name: '' };
@@ -175,7 +196,6 @@ window.MarketAPI = {
     const list = this.normalizeCandlesForInterval(rawList, intv);
     if (!list.length) throw new Error('empty');
 
-    // 以 meta.regularMarketPrice 同步最新報價，縮短盤中尚未寫入最後一根收盤的延遲
     if (!Number.isNaN(metaPrice) && metaPrice > 0) {
       const lastBar = list[list.length - 1];
       const roundedMeta = Number(metaPrice.toFixed(2));
@@ -303,6 +323,15 @@ window.MarketAPI = {
       const data = await this.queryYahoo(cSym, intv, quickRange);
       if (data) return { sym: cSym, data };
     }
+
+    if (!/^[0-9]{4,6}[A-Z]?$/.test(rawSym) && !rawSym.endsWith('.TW') && !rawSym.endsWith('.TWO')) {
+      const fallbackSym = await this.searchFallbackSymbol(rawSym);
+      if (fallbackSym && fallbackSym !== String(rawSym).toUpperCase()) {
+        const data = await this.queryYahoo(fallbackSym, intv, quickRange);
+        if (data) return { sym: fallbackSym, data };
+      }
+    }
+
     throw new Error(`查無 ${rawSym} 或連線逾時`);
   },
 
