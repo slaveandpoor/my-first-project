@@ -77,8 +77,8 @@ window.MarketAPI = {
     return `${cleanRaw}.TW`;
   },
 
-  pickBestSearchQuote(quotes, upperQuery) {
-    if (!Array.isArray(quotes) || !quotes.length) return null;
+  rankSearchQuotes(quotes, upperQuery) {
+    if (!Array.isArray(quotes) || !quotes.length) return [];
     const usExch = new Set(['NMS', 'NGM', 'NCM', 'NAS', 'NYQ', 'ASE', 'PCX', 'BTS', 'PNK', 'OBB']);
 
     const scoreQuote = q => {
@@ -89,43 +89,43 @@ window.MarketAPI = {
       const name = `${q?.shortname || ''} ${q?.longname || ''}`.toUpperCase();
       let s = 0;
 
-      if (qType === 'EQUITY' || qType === 'ETF') s += 40;
+      if (qType === 'EQUITY' || qType === 'ETF') s += 45;
       if (usExch.has(exch) || (!sym.includes('.') && !sym.includes('=') && !sym.includes('-') && !sym.startsWith('^'))) {
         s += 35;
       }
-      if (sym === upperQuery) s += 50;
-      if (name.includes(upperQuery)) s += 25;
-      if (/^[A-Z]{1,5}$/.test(sym)) s += 15;
+      if (/^[A-Z]{1,5}$/.test(sym)) s += 25;
+      if (sym === upperQuery) s += 20;
+      if (name.includes(upperQuery)) s += 15;
       return s;
     };
 
-    const valid = quotes.filter(q => q && q.symbol);
-    if (!valid.length) return null;
-    return [...valid].sort((a, b) => scoreQuote(b) - scoreQuote(a))[0];
+    return quotes
+      .filter(q => q && q.symbol)
+      .sort((a, b) => scoreQuote(b) - scoreQuote(a));
   },
 
-  async searchFallbackSymbol(rawQuery) {
+  async searchCandidates(rawQuery) {
     const cleaned = String(rawQuery || '').trim();
-    if (!cleaned) return null;
+    if (!cleaned) return [];
     const upperQuery = cleaned.toUpperCase();
 
     try {
       const sUrl = 'https://' + 'query1.finance.yahoo' + `.com/v1/finance/search?q=${encodeURIComponent(cleaned)}"esCount=10&newsCount=0`;
       const res = await this.fetchWithTimeout(this.worker + encodeURIComponent(sUrl), {}, 4000);
-      if (!res.ok) return null;
+      if (!res.ok) return [];
       const json = await res.json();
-      const quotes = Array.isArray(json?.quotes) ? json.quotes : [];
-      const best = this.pickBestSearchQuote(quotes, upperQuery);
-      if (!best || !best.symbol) return null;
+      const ranked = this.rankSearchQuotes(json?.quotes || [], upperQuery);
 
-      const sym = String(best.symbol).trim().toUpperCase();
-      const foundName = String(best.longname || best.shortname || best.name || '').trim();
-      if (sym && foundName && !this.nameCache[sym]) {
-        this.nameCache[sym] = foundName;
-      }
-      return { symbol: sym, name: foundName };
+      return ranked.map(q => {
+        const symbol = String(q.symbol).trim().toUpperCase();
+        const name = String(q.longname || q.shortname || q.name || '').trim();
+        if (symbol && name && !this.nameCache[symbol]) {
+          this.nameCache[symbol] = name;
+        }
+        return { symbol, name };
+      });
     } catch (e) {
-      return null;
+      return [];
     }
   },
 
@@ -181,11 +181,18 @@ window.MarketAPI = {
     }
 
     if (!isCodeOnly && !cleanRaw.endsWith('.TW') && !cleanRaw.endsWith('.TWO')) {
-      const searched = await this.searchFallbackSymbol(cleanRaw);
-      if (searched && searched.symbol) {
-        const finalName = searched.name || this.nameCache[searched.symbol] || '';
-        if (finalName) this.nameCache[searched.symbol] = finalName;
-        return { symbol: searched.symbol, name: finalName };
+      const searchedList = await this.searchCandidates(cleanRaw);
+      for (const item of searchedList.slice(0, 5)) {
+        if (!item?.symbol) continue;
+        const chartCheck = await this.queryYahoo(item.symbol, '1d', '5d');
+        if (Array.isArray(chartCheck) && chartCheck.length > 0) {
+          const finalName = item.name || this.nameCache[item.symbol] || '';
+          if (finalName) this.nameCache[item.symbol] = finalName;
+          return { symbol: item.symbol, name: finalName };
+        }
+      }
+      if (searchedList[0]?.symbol) {
+        return { symbol: searchedList[0].symbol, name: searchedList[0].name || '' };
       }
     }
 
@@ -368,10 +375,13 @@ window.MarketAPI = {
     }
 
     if (!/^[0-9]{4,6}[A-Z]?$/.test(cleanSym) && !cleanSym.endsWith('.TW') && !cleanSym.endsWith('.TWO')) {
-      const searched = await this.searchFallbackSymbol(cleanSym);
-      if (searched && searched.symbol && searched.symbol !== cleanSym) {
-        const data = await this.queryYahoo(searched.symbol, intv, quickRange);
-        if (data) return { sym: searched.symbol, data };
+      const searchedList = await this.searchCandidates(cleanSym);
+      for (const item of searchedList.slice(0, 5)) {
+        if (!item?.symbol || item.symbol === cleanSym) continue;
+        const altData = await this.queryYahoo(item.symbol, intv, quickRange);
+        if (altData) {
+          return { sym: item.symbol, data: altData };
+        }
       }
     }
 
