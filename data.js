@@ -77,24 +77,55 @@ window.MarketAPI = {
     return `${cleanRaw}.TW`;
   },
 
+  pickBestSearchQuote(quotes, upperQuery) {
+    if (!Array.isArray(quotes) || !quotes.length) return null;
+    const usExch = new Set(['NMS', 'NGM', 'NCM', 'NAS', 'NYQ', 'ASE', 'PCX', 'BTS', 'PNK', 'OBB']);
+
+    const scoreQuote = q => {
+      const sym = String(q?.symbol || '').trim().toUpperCase();
+      if (!sym) return -999;
+      const qType = String(q?.quoteType || '').toUpperCase();
+      const exch = String(q?.exchange || q?.exchDisp || '').toUpperCase();
+      const name = `${q?.shortname || ''} ${q?.longname || ''}`.toUpperCase();
+      let s = 0;
+
+      if (qType === 'EQUITY' || qType === 'ETF') s += 40;
+      if (usExch.has(exch) || (!sym.includes('.') && !sym.includes('=') && !sym.includes('-') && !sym.startsWith('^'))) {
+        s += 35;
+      }
+      if (sym === upperQuery) s += 50;
+      if (name.includes(upperQuery)) s += 25;
+      if (/^[A-Z]{1,5}$/.test(sym)) s += 15;
+      return s;
+    };
+
+    const valid = quotes.filter(q => q && q.symbol);
+    if (!valid.length) return null;
+    return [...valid].sort((a, b) => scoreQuote(b) - scoreQuote(a))[0];
+  },
+
   async searchFallbackSymbol(rawQuery) {
     const cleaned = String(rawQuery || '').trim();
-    if (!cleaned) return '';
+    if (!cleaned) return null;
+    const upperQuery = cleaned.toUpperCase();
+
     try {
-      const sUrl = 'https://' + 'query1.finance.yahoo' + `.com/v1/finance/search?q=${encodeURIComponent(cleaned)}"esCount=5&newsCount=0`;
-      const res = await this.fetchWithTimeout(this.worker + encodeURIComponent(sUrl), {}, 3500);
-      if (!res.ok) return '';
+      const sUrl = 'https://' + 'query1.finance.yahoo' + `.com/v1/finance/search?q=${encodeURIComponent(cleaned)}"esCount=10&newsCount=0`;
+      const res = await this.fetchWithTimeout(this.worker + encodeURIComponent(sUrl), {}, 4000);
+      if (!res.ok) return null;
       const json = await res.json();
       const quotes = Array.isArray(json?.quotes) ? json.quotes : [];
-      const first = quotes.find(q => q && q.symbol) || quotes[0];
-      const sym = String(first?.symbol || '').trim().toUpperCase();
-      const foundName = String(first?.shortname || first?.longname || '').trim();
+      const best = this.pickBestSearchQuote(quotes, upperQuery);
+      if (!best || !best.symbol) return null;
+
+      const sym = String(best.symbol).trim().toUpperCase();
+      const foundName = String(best.longname || best.shortname || best.name || '').trim();
       if (sym && foundName && !this.nameCache[sym]) {
         this.nameCache[sym] = foundName;
       }
-      return sym;
+      return { symbol: sym, name: foundName };
     } catch (e) {
-      return '';
+      return null;
     }
   },
 
@@ -146,6 +177,15 @@ window.MarketAPI = {
             }
           }
         } catch (e) {}
+      }
+    }
+
+    if (!isCodeOnly && !cleanRaw.endsWith('.TW') && !cleanRaw.endsWith('.TWO')) {
+      const searched = await this.searchFallbackSymbol(cleanRaw);
+      if (searched && searched.symbol) {
+        const finalName = searched.name || this.nameCache[searched.symbol] || '';
+        if (finalName) this.nameCache[searched.symbol] = finalName;
+        return { symbol: searched.symbol, name: finalName };
       }
     }
 
@@ -294,11 +334,14 @@ window.MarketAPI = {
   },
 
   async fetchCandles(rawSym, intv, isIncremental = false) {
-    if (rawSym.endsWith('USDT')) {
+    const cleanSym = String(rawSym || '').trim().toUpperCase();
+    if (!cleanSym) throw new Error('請輸入股票代號');
+
+    if (cleanSym.endsWith('USDT')) {
       const bMap = { '60m': '1h', '1d': '1d', '1wk': '1w', '1mo': '1M' };
       const limit = isIncremental ? 10 : 1000;
       const res = await this.fetchWithTimeout(
-        `https://api.binance.com/api/v3/klines?symbol=${encodeURIComponent(rawSym)}&interval=${bMap[intv] || '1d'}&limit=${limit}&_=${Date.now()}`
+        `https://api.binance.com/api/v3/klines?symbol=${encodeURIComponent(cleanSym)}&interval=${bMap[intv] || '1d'}&limit=${limit}&_=${Date.now()}`
       );
       const mapped = (await res.json()).map(d => ({
         time: Number(d.at(0)) / 1000,
@@ -309,14 +352,14 @@ window.MarketAPI = {
         volume: Number(d.at(5))
       }));
       const normalized = this.normalizeCandlesForInterval(mapped, intv);
-      const withLive = await this.fetchLatestBinancePrice(rawSym, intv, normalized);
+      const withLive = await this.fetchLatestBinancePrice(cleanSym, intv, normalized);
       return {
-        sym: rawSym,
+        sym: cleanSym,
         data: withLive
       };
     }
 
-    const candidates = /^[0-9]{4,6}[A-Z]?$/.test(rawSym) ? [`${rawSym}.TW`, `${rawSym}.TWO`] : [rawSym];
+    const candidates = /^[0-9]{4,6}[A-Z]?$/.test(cleanSym) ? [`${cleanSym}.TW`, `${cleanSym}.TWO`] : [cleanSym];
     const quickRange = isIncremental ? (intv === '60m' ? '2d' : '1mo') : null;
 
     for (const cSym of candidates) {
@@ -324,15 +367,15 @@ window.MarketAPI = {
       if (data) return { sym: cSym, data };
     }
 
-    if (!/^[0-9]{4,6}[A-Z]?$/.test(rawSym) && !rawSym.endsWith('.TW') && !rawSym.endsWith('.TWO')) {
-      const fallbackSym = await this.searchFallbackSymbol(rawSym);
-      if (fallbackSym && fallbackSym !== String(rawSym).toUpperCase()) {
-        const data = await this.queryYahoo(fallbackSym, intv, quickRange);
-        if (data) return { sym: fallbackSym, data };
+    if (!/^[0-9]{4,6}[A-Z]?$/.test(cleanSym) && !cleanSym.endsWith('.TW') && !cleanSym.endsWith('.TWO')) {
+      const searched = await this.searchFallbackSymbol(cleanSym);
+      if (searched && searched.symbol && searched.symbol !== cleanSym) {
+        const data = await this.queryYahoo(searched.symbol, intv, quickRange);
+        if (data) return { sym: searched.symbol, data };
       }
     }
 
-    throw new Error(`查無 ${rawSym} 或連線逾時`);
+    throw new Error(`查無 ${cleanSym} 或連線逾時`);
   },
 
   computeIndicators(candles) {
