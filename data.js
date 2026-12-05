@@ -77,30 +77,6 @@ window.MarketAPI = {
     return `${cleanRaw}.TW`;
   },
 
-  async searchYahooSymbol(rawQuery) {
-    const cleaned = String(rawQuery || '').trim();
-    if (!cleaned) return null;
-    try {
-      const sUrl = 'https://' + 'query1.finance.yahoo' + `.com/v1/finance/search?q=${encodeURIComponent(cleaned)}"esCount=6&newsCount=0`;
-      const res = await this.fetchWithTimeout(this.worker + encodeURIComponent(sUrl));
-      if (!res.ok) return null;
-      const json = await res.json();
-      const quotes = Array.isArray(json?.quotes) ? json.quotes.filter(q => q && q.symbol) : [];
-      if (!quotes.length) return null;
-
-      const pick =
-        quotes.find(q => ['EQUITY', 'ETF'].includes(String(q.quoteType || '').toUpperCase())) ||
-        quotes[0];
-
-      return {
-        symbol: String(pick.symbol).trim().toUpperCase(),
-        name: String(pick.shortname || pick.longname || pick.name || '').trim()
-      };
-    } catch (e) {
-      return null;
-    }
-  },
-
   async lookupSymbolNameWithMeta(rawSym, selectEl, favMap) {
     const cleanRaw = String(rawSym || '').trim().toUpperCase();
     if (!cleanRaw) return { symbol: '', name: '' };
@@ -165,14 +141,6 @@ window.MarketAPI = {
       } catch (e) {}
     }
 
-    if (!isCodeOnly && !cleanRaw.endsWith('.TW') && !cleanRaw.endsWith('.TWO')) {
-      const searched = await this.searchYahooSymbol(cleanRaw);
-      if (searched && searched.symbol) {
-        if (searched.name) this.nameCache[searched.symbol] = searched.name;
-        return { symbol: searched.symbol, name: searched.name || '' };
-      }
-    }
-
     return { symbol: resolvedSymbol, name: '' };
   },
 
@@ -207,6 +175,7 @@ window.MarketAPI = {
     const list = this.normalizeCandlesForInterval(rawList, intv);
     if (!list.length) throw new Error('empty');
 
+    // 以 meta.regularMarketPrice 同步最新報價，縮短盤中尚未寫入最後一根收盤的延遲
     if (!Number.isNaN(metaPrice) && metaPrice > 0) {
       const lastBar = list[list.length - 1];
       const roundedMeta = Number(metaPrice.toFixed(2));
@@ -305,14 +274,11 @@ window.MarketAPI = {
   },
 
   async fetchCandles(rawSym, intv, isIncremental = false) {
-    const cleanSym = String(rawSym || '').trim().toUpperCase();
-    if (!cleanSym) throw new Error('請輸入股票代號');
-
-    if (cleanSym.endsWith('USDT')) {
+    if (rawSym.endsWith('USDT')) {
       const bMap = { '60m': '1h', '1d': '1d', '1wk': '1w', '1mo': '1M' };
       const limit = isIncremental ? 10 : 1000;
       const res = await this.fetchWithTimeout(
-        `https://api.binance.com/api/v3/klines?symbol=${encodeURIComponent(cleanSym)}&interval=${bMap[intv] || '1d'}&limit=${limit}&_=${Date.now()}`
+        `https://api.binance.com/api/v3/klines?symbol=${encodeURIComponent(rawSym)}&interval=${bMap[intv] || '1d'}&limit=${limit}&_=${Date.now()}`
       );
       const mapped = (await res.json()).map(d => ({
         time: Number(d.at(0)) / 1000,
@@ -323,33 +289,21 @@ window.MarketAPI = {
         volume: Number(d.at(5))
       }));
       const normalized = this.normalizeCandlesForInterval(mapped, intv);
-      const withLive = await this.fetchLatestBinancePrice(cleanSym, intv, normalized);
+      const withLive = await this.fetchLatestBinancePrice(rawSym, intv, normalized);
       return {
-        sym: cleanSym,
+        sym: rawSym,
         data: withLive
       };
     }
 
-    const candidates = /^[0-9]{4,6}[A-Z]?$/.test(cleanSym) ? [`${cleanSym}.TW`, `${cleanSym}.TWO`] : [cleanSym];
+    const candidates = /^[0-9]{4,6}[A-Z]?$/.test(rawSym) ? [`${rawSym}.TW`, `${rawSym}.TWO`] : [rawSym];
     const quickRange = isIncremental ? (intv === '60m' ? '2d' : '1mo') : null;
 
     for (const cSym of candidates) {
       const data = await this.queryYahoo(cSym, intv, quickRange);
       if (data) return { sym: cSym, data };
     }
-
-    if (!/^[0-9]{4,6}[A-Z]?$/.test(cleanSym) && !cleanSym.endsWith('.TW') && !cleanSym.endsWith('.TWO')) {
-      const searched = await this.searchYahooSymbol(cleanSym);
-      if (searched && searched.symbol && searched.symbol !== cleanSym) {
-        if (searched.name && !this.nameCache[searched.symbol]) {
-          this.nameCache[searched.symbol] = searched.name;
-        }
-        const altData = await this.queryYahoo(searched.symbol, intv, quickRange);
-        if (altData) return { sym: searched.symbol, data: altData };
-      }
-    }
-
-    throw new Error(`查無 ${cleanSym} 或連線逾時`);
+    throw new Error(`查無 ${rawSym} 或連線逾時`);
   },
 
   computeIndicators(candles) {
