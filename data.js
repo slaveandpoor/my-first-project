@@ -57,22 +57,16 @@ window.MarketAPI = (() => {
     'TWDJPY=X': '台幣/日圓'
   };
 
-  // 快取已透過搜尋自動解析過的輸入字串 -> 實際 Yahoo 代號（避免重複搜尋）
-  const resolvedSymbolCache = new Map();
-
   const PROXIES = [
     u => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}`,
     u => `https://corsproxy.io/?${encodeURIComponent(u)}`,
     u => `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(u)}`
   ];
 
-  const US_EXCHANGES = new Set(['NMS', 'NGM', 'NCM', 'NAS', 'NYQ', 'ASE', 'PCX', 'BTS', 'PNK', 'OBB', 'OPR']);
-
   function normalizeTickerAlias(raw) {
-    let s = String(raw || '').trim().toUpperCase();
+    const s = String(raw || '').trim().toUpperCase();
     if (!s) return '';
-    if (resolvedSymbolCache.has(s)) return resolvedSymbolCache.get(s);
-    if (/^\d{4,6}$/.test(s)) s += '.TW';
+    if (/^\d{4,6}$/.test(s)) return `${s}.TW`;
     return s;
   }
 
@@ -134,7 +128,7 @@ window.MarketAPI = (() => {
       const d = new Date(ts * 1000);
       const time = isIntraday
         ? Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes()) / 1000)
-        : Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 1000);
+        : Math.floor(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getDate()) / 1000);
 
       seen.set(time, {
         time,
@@ -151,41 +145,19 @@ window.MarketAPI = (() => {
     return { sym, data, meta: result.meta || {} };
   }
 
-  function scoreSearchQuote(q, upperQuery) {
-    const sym = String(q.symbol || '').toUpperCase();
-    const qType = String(q.quoteType || '').toUpperCase();
-    const exch = String(q.exchange || '').toUpperCase();
-    const name = `${q.shortname || ''} ${q.longname || ''}`.toUpperCase();
-    let score = 0;
-
-    if (sym === upperQuery) score += 100;
-    else if (sym.startsWith(upperQuery)) score += 60;
-    else if (sym.includes(upperQuery)) score += 30;
-
-    if (name.startsWith(upperQuery)) score += 45;
-    else if (name.includes(upperQuery)) score += 20;
-
-    if (qType === 'EQUITY' || qType === 'ETF') score += 35;
-    else if (['INDEX', 'CRYPTOCURRENCY', 'FUTURE', 'CURRENCY'].includes(qType)) score += 15;
-
-    if (US_EXCHANGES.has(exch) || (!sym.includes('.') && !sym.includes('='))) score += 25;
-    if (typeof q.score === 'number') score += Math.min(20, Math.log10(Math.max(1, q.score)) * 4);
-
-    return score;
-  }
-
   async function searchYahooSymbolMeta(rawQuery) {
     const cleaned = String(rawQuery || '').trim();
     if (!cleaned) return null;
-    const upper = cleaned.toUpperCase();
     try {
-      const sUrl = `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(cleaned)}"esCount=12&newsCount=0`;
+      const sUrl = `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(cleaned)}"esCount=8&newsCount=0`;
       const sJson = await fetchWithProxy(sUrl);
       const quotes = Array.isArray(sJson?.quotes) ? sJson.quotes.filter(q => q && q.symbol) : [];
       if (!quotes.length) return null;
 
-      const ranked = [...quotes].sort((a, b) => scoreSearchQuote(b, upper) - scoreSearchQuote(a, upper));
-      const pick = ranked[0];
+      const pick =
+        quotes.find(q => ['EQUITY', 'ETF'].includes(String(q.quoteType || '').toUpperCase())) ||
+        quotes[0];
+
       const resolvedSymbol = String(pick.symbol).trim().toUpperCase();
       const resolvedName = String(pick.longname || pick.shortname || pick.name || '').trim();
       const exch = String(pick.exchange || pick.exchDisp || '').toUpperCase();
@@ -193,7 +165,7 @@ window.MarketAPI = (() => {
         ? 'OTC上櫃'
         : (resolvedSymbol.endsWith('.TW') || exch.includes('TAI') || exch.includes('TWSE') ? 'TWSE上市' : (pick.exchDisp || ''));
 
-      return { symbol: resolvedSymbol, name: resolvedName, market, candidates: ranked.map(r => String(r.symbol).trim().toUpperCase()) };
+      return { symbol: resolvedSymbol, name: resolvedName, market };
     } catch (e) {
       return null;
     }
@@ -245,49 +217,38 @@ window.MarketAPI = (() => {
   }
 
   async function fetchCandles(rawSym, intv = '1d', isIncremental = false) {
-    const rawTrim = String(rawSym || '').trim();
-    const upperRaw = rawTrim.toUpperCase();
-    const cachedTarget = resolvedSymbolCache.get(upperRaw) || upperRaw;
+    const upperRaw = String(rawSym || '').trim().toUpperCase();
 
-    // 1. 純數字 4~6 碼（台股上市／上櫃）
-    if (/^\d{4,6}$/.test(cachedTarget)) {
-      const candidates = [`${cachedTarget}.TW`, `${cachedTarget}.TWO`];
+    if (/^\d{4,6}$/.test(upperRaw)) {
+      const candidates = [`${upperRaw}.TW`, `${upperRaw}.TWO`];
       let lastErr = null;
       for (const c of candidates) {
         try {
-          const res = await fetchYahooChart(c, intv, isIncremental);
-          resolvedSymbolCache.set(upperRaw, res.sym);
-          return res;
+          return await fetchYahooChart(c, intv, isIncremental);
         } catch (e) {
           lastErr = e;
         }
       }
-      throw new Error(`查無 ${cachedTarget} 或連線逾時 (${lastErr?.message || ''})`);
+      throw new Error(`查無 ${upperRaw} 或連線逾時 (${lastErr?.message || ''})`);
     }
 
-    // 2. 先直接嘗試以輸入代號抓 K 線
     try {
-      return await fetchYahooChart(cachedTarget, intv, isIncremental);
+      return await fetchYahooChart(upperRaw, intv, isIncremental);
     } catch (firstErr) {
-      // 3. 查無資料時，自動透過 Yahoo Search API 比對正確代碼（如 MKS -> MKSI、或輸入公司名稱）
-      const canAutoSearch = !cachedTarget.endsWith('.TW') && !cachedTarget.endsWith('.TWO') && cachedTarget.length >= 2;
-      if (canAutoSearch) {
-        const searched = await searchYahooSymbolMeta(rawTrim);
-        if (searched && Array.isArray(searched.candidates)) {
-          for (const candSym of searched.candidates.slice(0, 3)) {
-            if (!candSym || candSym === cachedTarget) continue;
-            try {
-              const res = await fetchYahooChart(candSym, intv, isIncremental);
-              resolvedSymbolCache.set(upperRaw, candSym);
-              if (searched.symbol === candSym && searched.name && !nameCache[candSym]) {
-                nameCache[candSym] = searched.name;
-              }
-              return res;
-            } catch (e) {}
+      if (!upperRaw.endsWith('.TW') && !upperRaw.endsWith('.TWO') && upperRaw.length >= 2) {
+        const searched = await searchYahooSymbolMeta(upperRaw);
+        if (searched && searched.symbol && searched.symbol !== upperRaw) {
+          if (searched.name && !nameCache[searched.symbol]) {
+            nameCache[searched.symbol] = searched.name;
+          }
+          try {
+            return await fetchYahooChart(searched.symbol, intv, isIncremental);
+          } catch (secondErr) {
+            throw new Error(`查無 ${upperRaw}（已嘗試 ${searched.symbol}）或連線逾時`);
           }
         }
       }
-      throw new Error(`查無 ${cachedTarget} 或連線逾時 (${firstErr?.message || ''})`);
+      throw new Error(`查無 ${upperRaw} 或連線逾時 (${firstErr?.message || ''})`);
     }
   }
 
@@ -301,11 +262,9 @@ window.MarketAPI = (() => {
   }
 
   async function lookupSymbolNameWithMeta(rawSym, selectEl = null, favMap = {}) {
-    const rawTrim = String(rawSym || '').trim();
-    const upperRaw = rawTrim.toUpperCase();
-    const effectiveUpper = resolvedSymbolCache.get(upperRaw) || upperRaw;
-    const isNumeric = /^\d{4,6}$/.test(effectiveUpper);
-    const candidates = isNumeric ? [`${effectiveUpper}.TW`, `${effectiveUpper}.TWO`] : [effectiveUpper];
+    const upperRaw = String(rawSym || '').trim().toUpperCase();
+    const isNumeric = /^\d{4,6}$/.test(upperRaw);
+    const candidates = isNumeric ? [`${upperRaw}.TW`, `${upperRaw}.TWO`] : [upperRaw];
 
     for (const c of candidates) {
       if (nameCache[c]) return { symbol: c, name: nameCache[c], market: c.endsWith('.TWO') ? 'OTC上櫃' : (c.endsWith('.TW') ? 'TWSE上市' : '') };
@@ -314,12 +273,11 @@ window.MarketAPI = (() => {
       if (fromSel) return { symbol: c, name: fromSel, market: '' };
     }
 
-    const searched = await searchYahooSymbolMeta(rawTrim);
+    const searched = await searchYahooSymbolMeta(upperRaw);
     if (searched && searched.symbol) {
-      resolvedSymbolCache.set(upperRaw, searched.symbol);
       if (searched.name) {
         nameCache[searched.symbol] = searched.name;
-        if (isNumeric) nameCache[effectiveUpper] = searched.name;
+        if (isNumeric) nameCache[upperRaw] = searched.name;
       }
       return { symbol: searched.symbol, name: searched.name, market: searched.market || '' };
     }
