@@ -1,366 +1,410 @@
-window.MarketAPI = {
-  worker: 'https://' + 'yahoo-proxy.slaveandpoor' + '.workers.dev/?url=',
-  nameCache: {},
+window.MarketAPI = (() => {
+  const nameCache = {
+    '2330.TW': '台積電',
+    '2317.TW': '鴻海',
+    '2454.TW': '聯發科',
+    '2412.TW': '中華電',
+    '2881.TW': '富邦金',
+    '2882.TW': '國泰金',
+    '2886.TW': '兆豐金',
+    '2891.TW': '中信金',
+    '0050.TW': '元大台灣50',
+    '0056.TW': '元大高股息',
+    '00878.TW': '國泰永續高股息',
+    '00919.TW': '群益台灣精選高息',
+    '5347.TWO': '世界',
+    '6488.TWO': '環球晶',
+    '8069.TWO': '元太',
+    '3293.TWO': '鈊象',
+    '6147.TWO': '頎邦',
+    '5425.TWO': '台半',
+    'MSFT': '微軟 Microsoft',
+    'AAPL': '蘋果 Apple',
+    'NVDA': '輝達 NVIDIA',
+    'GOOGL': 'Google Alphabet',
+    'AMZN': '亞馬遜 Amazon',
+    'META': 'Meta Platforms',
+    'ORCL': '甲骨文 Oracle',
+    'INTC': '英特爾 Intel',
+    'TSLA': '特斯拉 Tesla',
+    'SPCX': 'SpaceX',
+    'TSM': '台積電 ADR',
+    'MU': '美光 Micron',
+    'AMD': '超微 AMD',
+    'ANT': 'Anthropic',
+    'BTC-USD': '比特幣 BTC',
+    'ETH-USD': '以太幣 ETH',
+    'SOL-USD': 'Solana SOL',
+    'BNB-USD': '幣安幣 BNB',
+    'XRP-USD': '瑞波幣 XRP',
+    'DOGE-USD': '狗狗幣 DOGE',
+    'ADA-USD': '艾達幣 ADA',
+    'AVAX-USD': '雪崩幣 AVAX',
+    'LINK-USD': '鏈環 LINK',
+    'DOT-USD': '波卡 DOT',
+    '^TWII': '加權指數',
+    '^TWOII': '櫃買指數',
+    '^DJI': '道瓊工業指數',
+    '^GSPC': '標普500指數',
+    '^IXIC': '那斯達克指數',
+    '^SOX': '費城半導體指數',
+    '^N225': '日經225指數',
+    '^HSI': '恆生指數',
+    'GC=F': '黃金期貨',
+    'BZ=F': '布蘭特原油期貨',
+    'TWD=X': '美元/台幣',
+    'JPY=X': '美元/日圓',
+    'TWDJPY=X': '台幣/日圓'
+  };
 
-  normalizeCandlesForInterval(list, intv) {
-    if (!Array.isArray(list) || !list.length) return [];
+  // 快取已透過搜尋自動解析過的輸入字串 -> 實際 Yahoo 代號（避免重複搜尋）
+  const resolvedSymbolCache = new Map();
 
-    const dedupByTime = new Map();
-    for (const bar of list) {
-      if (!bar || typeof bar.time !== 'number' || Number.isNaN(bar.time)) continue;
-      let t = bar.time;
+  const PROXIES = [
+    u => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}`,
+    u => `https://corsproxy.io/?${encodeURIComponent(u)}`,
+    u => `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(u)}`
+  ];
 
-      if (intv === '1wk') {
-        const d = new Date(t * 1000);
-        const utcDay = d.getUTCDay();
-        const diffToMon = utcDay === 0 ? -6 : 1 - utcDay;
-        const mon = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + diffToMon, 0, 0, 0));
-        t = Math.floor(mon.getTime() / 1000);
-      } else if (intv === '1mo') {
-        const d = new Date(t * 1000);
-        const firstOfMonth = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1, 0, 0, 0));
-        t = Math.floor(firstOfMonth.getTime() / 1000);
-      }
+  const US_EXCHANGES = new Set(['NMS', 'NGM', 'NCM', 'NAS', 'NYQ', 'ASE', 'PCX', 'BTS', 'PNK', 'OBB', 'OPR']);
 
-      const existing = dedupByTime.get(t);
-      if (!existing) {
-        dedupByTime.set(t, { ...bar, time: t });
-      } else {
-        dedupByTime.set(t, {
-          time: t,
-          open: existing.open,
-          high: Math.max(existing.high, bar.high),
-          low: Math.min(existing.low, bar.low),
-          close: bar.close,
-          volume: Math.max(existing.volume || 0, bar.volume || 0)
-        });
+  function normalizeTickerAlias(raw) {
+    let s = String(raw || '').trim().toUpperCase();
+    if (!s) return '';
+    if (resolvedSymbolCache.has(s)) return resolvedSymbolCache.get(s);
+    if (/^\d{4,6}$/.test(s)) s += '.TW';
+    return s;
+  }
+
+  function getYahooParams(intv, isIncremental) {
+    if (isIncremental) {
+      if (intv === '60m') return { interval: '60m', range: '5d' };
+      if (intv === '1d') return { interval: '1d', range: '1mo' };
+      if (intv === '1wk') return { interval: '1wk', range: '3mo' };
+      return { interval: '1mo', range: '6mo' };
+    }
+    if (intv === '60m') return { interval: '60m', range: '2y' };
+    if (intv === '1d') return { interval: '1d', range: '2y' };
+    if (intv === '1wk') return { interval: '1wk', range: '10y' };
+    return { interval: '1mo', range: 'max' };
+  }
+
+  async function fetchWithProxy(targetUrl) {
+    let lastErr = new Error('連線逾時');
+    for (const makeUrl of PROXIES) {
+      const controller = new AbortController();
+      const tid = setTimeout(() => controller.abort(), 8000);
+      try {
+        const res = await fetch(makeUrl(targetUrl), { signal: controller.signal, cache: 'no-store' });
+        clearTimeout(tid);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const text = await res.text();
+        if (!text || text.trim().startsWith('<')) throw new Error('非 JSON 回應');
+        return JSON.parse(text);
+      } catch (e) {
+        clearTimeout(tid);
+        lastErr = e;
       }
     }
+    throw lastErr;
+  }
 
-    return Array.from(dedupByTime.values()).sort((a, b) => a.time - b.time);
-  },
+  async function fetchYahooChart(sym, intv, isIncremental) {
+    const { interval, range } = getYahooParams(intv, isIncremental);
+    const cacheBuster = `&_=${Date.now()}`;
+    const yUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?interval=${interval}&range=${range}&includePrePost=false${cacheBuster}`;
+    const json = await fetchWithProxy(yUrl);
+    const result = json?.chart?.result?.[0];
+    if (!result || !Array.isArray(result.timestamp) || !result.timestamp.length) {
+      throw new Error(`查無 ${sym} 資料`);
+    }
 
-  isDownsampledWeekly(candles) {
-    if (!Array.isArray(candles) || candles.length < 30) return false;
-    const sampleCount = Math.min(20, candles.length - 1);
-    const spanSec = candles[sampleCount].time - candles[0].time;
-    const avgDays = spanSec / sampleCount / 86400;
-    return avgDays > 14;
-  },
+    const q = result.indicators?.quote?.[0] || {};
+    const isIntraday = intv === '60m';
+    const seen = new Map();
 
-  async fetchWithTimeout(url, opts = {}, timeoutMs = 4500) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      return await fetch(url, {
-        cache: 'no-store',
-        ...opts,
-        signal: controller.signal
+    result.timestamp.forEach((ts, idx) => {
+      const o = q.open?.[idx];
+      const h = q.high?.[idx];
+      const l = q.low?.[idx];
+      const c = q.close?.[idx];
+      const v = q.volume?.[idx] ?? 0;
+      if ([o, h, l, c].some(x => x === null || x === undefined || Number.isNaN(Number(x)))) return;
+
+      const d = new Date(ts * 1000);
+      const time = isIntraday
+        ? Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes()) / 1000)
+        : Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 1000);
+
+      seen.set(time, {
+        time,
+        open: Number(Number(o).toFixed(2)),
+        high: Number(Number(h).toFixed(2)),
+        low: Number(Number(l).toFixed(2)),
+        close: Number(Number(c).toFixed(2)),
+        volume: Number(v) || 0
       });
-    } finally {
-      clearTimeout(timer);
+    });
+
+    const data = Array.from(seen.values()).sort((a, b) => a.time - b.time);
+    if (!data.length) throw new Error(`${sym} 無有效 K 線`);
+    return { sym, data, meta: result.meta || {} };
+  }
+
+  function scoreSearchQuote(q, upperQuery) {
+    const sym = String(q.symbol || '').toUpperCase();
+    const qType = String(q.quoteType || '').toUpperCase();
+    const exch = String(q.exchange || '').toUpperCase();
+    const name = `${q.shortname || ''} ${q.longname || ''}`.toUpperCase();
+    let score = 0;
+
+    if (sym === upperQuery) score += 100;
+    else if (sym.startsWith(upperQuery)) score += 60;
+    else if (sym.includes(upperQuery)) score += 30;
+
+    if (name.startsWith(upperQuery)) score += 45;
+    else if (name.includes(upperQuery)) score += 20;
+
+    if (qType === 'EQUITY' || qType === 'ETF') score += 35;
+    else if (['INDEX', 'CRYPTOCURRENCY', 'FUTURE', 'CURRENCY'].includes(qType)) score += 15;
+
+    if (US_EXCHANGES.has(exch) || (!sym.includes('.') && !sym.includes('='))) score += 25;
+    if (typeof q.score === 'number') score += Math.min(20, Math.log10(Math.max(1, q.score)) * 4);
+
+    return score;
+  }
+
+  async function searchYahooSymbolMeta(rawQuery) {
+    const cleaned = String(rawQuery || '').trim();
+    if (!cleaned) return null;
+    const upper = cleaned.toUpperCase();
+    try {
+      const sUrl = `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(cleaned)}"esCount=12&newsCount=0`;
+      const sJson = await fetchWithProxy(sUrl);
+      const quotes = Array.isArray(sJson?.quotes) ? sJson.quotes.filter(q => q && q.symbol) : [];
+      if (!quotes.length) return null;
+
+      const ranked = [...quotes].sort((a, b) => scoreSearchQuote(b, upper) - scoreSearchQuote(a, upper));
+      const pick = ranked[0];
+      const resolvedSymbol = String(pick.symbol).trim().toUpperCase();
+      const resolvedName = String(pick.longname || pick.shortname || pick.name || '').trim();
+      const exch = String(pick.exchange || pick.exchDisp || '').toUpperCase();
+      const market = resolvedSymbol.endsWith('.TWO') || exch.includes('TWO') || exch.includes('OTC')
+        ? 'OTC上櫃'
+        : (resolvedSymbol.endsWith('.TW') || exch.includes('TAI') || exch.includes('TWSE') ? 'TWSE上市' : (pick.exchDisp || ''));
+
+      return { symbol: resolvedSymbol, name: resolvedName, market, candidates: ranked.map(r => String(r.symbol).trim().toUpperCase()) };
+    } catch (e) {
+      return null;
     }
-  },
+  }
 
-  async resolveTaiwanExchangeSymbol(rawSym) {
-    const cleanRaw = String(rawSym || '').trim().toUpperCase();
-    if (!cleanRaw) return '';
-    if (!/^[0-9]{4,6}[A-Z]?$/.test(cleanRaw)) return cleanRaw;
+  function normalizeCandlesForInterval(candles, intv) {
+    if (!Array.isArray(candles) || !candles.length) return [];
+    const sorted = [...candles]
+      .filter(d => d && d.time != null && [d.open, d.high, d.low, d.close].every(x => x !== null && x !== undefined && !Number.isNaN(Number(x))))
+      .sort((a, b) => a.time - b.time);
 
-    const candidates = [`${cleanRaw}.TWO`, `${cleanRaw}.TW`];
-    for (const cSym of candidates) {
-      const data = await this.queryYahoo(cSym, '1d', '5d');
-      if (Array.isArray(data) && data.length > 0) {
-        return cSym;
+    const dedupMap = new Map();
+    sorted.forEach(d => dedupMap.set(d.time, d));
+    const unique = Array.from(dedupMap.values());
+
+    if (intv === '60m' || intv === '1d') return unique;
+
+    const buckets = new Map();
+    unique.forEach(bar => {
+      const dt = new Date(bar.time * 1000);
+      let bucketTime;
+      if (intv === '1wk') {
+        const day = dt.getUTCDay();
+        const diffToMon = (day + 6) % 7;
+        bucketTime = Math.floor(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate() - diffToMon) / 1000);
+      } else {
+        bucketTime = Math.floor(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), 1) / 1000);
       }
-    }
-    return `${cleanRaw}.TW`;
-  },
 
-  async lookupSymbolNameWithMeta(rawSym, selectEl, favMap) {
-    const cleanRaw = String(rawSym || '').trim().toUpperCase();
-    if (!cleanRaw) return { symbol: '', name: '' };
-
-    const isCodeOnly = /^[0-9]{4,6}[A-Z]?$/.test(cleanRaw);
-    let resolvedSymbol = isCodeOnly
-      ? await this.resolveTaiwanExchangeSymbol(cleanRaw)
-      : cleanRaw;
-
-    const candidates = isCodeOnly
-      ? Array.from(new Set([resolvedSymbol, `${cleanRaw}.TWO`, `${cleanRaw}.TW`]))
-      : [cleanRaw];
-
-    for (const sym of candidates) {
-      if (this.nameCache[sym]) {
-        return { symbol: sym, name: this.nameCache[sym] };
-      }
-      if (selectEl) {
-        const opt = [...selectEl.options].find(o => o.value === sym);
-        if (opt) {
-          const name = opt.textContent.replace(/^⭐\s*/, '').split(' (')[0].trim();
-          this.nameCache[sym] = name;
-          return { symbol: sym, name };
-        }
-      }
-      if (favMap && favMap[sym] && favMap[sym] !== sym) {
-        this.nameCache[sym] = favMap[sym];
-        return { symbol: sym, name: favMap[sym] };
-      }
-    }
-
-    for (const sym of candidates) {
-      if (sym.endsWith('.TW') || sym.endsWith('.TWO')) {
-        try {
-          const twUrl = `https://tw.stock.yahoo.com/quote/${encodeURIComponent(sym)}`;
-          const res = await this.fetchWithTimeout(this.worker + encodeURIComponent(twUrl));
-          if (res.ok) {
-            const html = await res.text();
-            const titleMatch = html.match(/<title[^>]*>([^<(（]+)/i);
-            if (titleMatch && titleMatch[1]) {
-              const cleaned = titleMatch[1].trim();
-              if (cleaned && cleaned !== 'Yahoo奇摩股市') {
-                this.nameCache[sym] = cleaned;
-                return { symbol: sym, name: cleaned };
-              }
-            }
-          }
-        } catch (e) {}
-      }
-    }
-
-    for (const sym of candidates) {
-      try {
-        const sUrl = 'https://' + 'query1.finance.yahoo' + `.com/v1/finance/search?q=${encodeURIComponent(sym)}&lang=zh-Hant-TW®ion=TW"esCount=1`;
-        const res = await this.fetchWithTimeout(this.worker + encodeURIComponent(sUrl));
-        const q = (await res.json()).quotes?.at(0);
-        const foundName = q?.shortname || q?.longname;
-        if (foundName) {
-          this.nameCache[sym] = foundName;
-          return { symbol: sym, name: foundName };
-        }
-      } catch (e) {}
-    }
-
-    return { symbol: resolvedSymbol, name: '' };
-  },
-
-  async lookupSymbolName(rawSym, selectEl, favMap) {
-    const info = await this.lookupSymbolNameWithMeta(rawSym, selectEl, favMap);
-    return info.name || '';
-  },
-
-  async fetchChineseName(sym, selectEl, favMap) {
-    const found = await this.lookupSymbolName(sym, selectEl, favMap);
-    return found || sym;
-  },
-
-  parseYahoo(raw, intv = '1d') {
-    const json = typeof raw === 'string' ? JSON.parse(raw) : raw;
-    const r = json?.chart?.result?.at(0);
-    const q = r?.indicators?.quote?.at(0);
-    if (!r?.timestamp || !q) throw new Error('empty');
-
-    const metaPrice = Number(r?.meta?.regularMarketPrice);
-    const metaTime = Number(r?.meta?.regularMarketTime);
-
-    const rawList = r.timestamp.map((t, i) => ({
-      time: t,
-      open: Number(q.open.at(i)?.toFixed(2)),
-      high: Number(q.high.at(i)?.toFixed(2)),
-      low: Number(q.low.at(i)?.toFixed(2)),
-      close: Number(q.close.at(i)?.toFixed(2)),
-      volume: q.volume ? (q.volume.at(i) || 0) : 0
-    })).filter(c => !isNaN(c.open) && !isNaN(c.close));
-
-    const list = this.normalizeCandlesForInterval(rawList, intv);
-    if (!list.length) throw new Error('empty');
-
-    // 以 meta.regularMarketPrice 同步最新報價，縮短盤中尚未寫入最後一根收盤的延遲
-    if (!Number.isNaN(metaPrice) && metaPrice > 0) {
-      const lastBar = list[list.length - 1];
-      const roundedMeta = Number(metaPrice.toFixed(2));
-      const barSpanSec = intv === '60m' ? 3600 : (intv === '1d' ? 86400 : 0);
-      if (barSpanSec > 0 && !Number.isNaN(metaTime) && metaTime > lastBar.time + barSpanSec) {
-        const bucketTime = intv === '60m'
-          ? Math.floor(metaTime / 3600) * 3600
-          : Math.floor((metaTime + 8 * 3600) / 86400) * 86400 - 8 * 3600;
-        list.push({
+      const cur = buckets.get(bucketTime);
+      if (!cur) {
+        buckets.set(bucketTime, {
           time: bucketTime,
-          open: lastBar.close,
-          high: Math.max(lastBar.close, roundedMeta),
-          low: Math.min(lastBar.close, roundedMeta),
-          close: roundedMeta,
-          volume: 0
+          open: bar.open,
+          high: bar.high,
+          low: bar.low,
+          close: bar.close,
+          volume: Number(bar.volume) || 0
         });
       } else {
-        lastBar.close = roundedMeta;
-        lastBar.high = Math.max(lastBar.high, roundedMeta);
-        lastBar.low = Math.min(lastBar.low, roundedMeta);
+        cur.high = Math.max(cur.high, bar.high);
+        cur.low = Math.min(cur.low, bar.low);
+        cur.close = bar.close;
+        cur.volume += Number(bar.volume) || 0;
       }
-    }
+    });
 
-    return list;
-  },
+    return Array.from(buckets.values()).sort((a, b) => a.time - b.time);
+  }
 
-  async queryYahooHost(host, sym, intv, range) {
-    const bust = `&_=${Date.now()}`;
-    const queryStr = `interval=${intv}&range=${range}&includePrePost=true${bust}`;
-    const yUrl = `https://${host}/v8/finance/chart/${encodeURIComponent(sym)}?${queryStr}`;
-    const res = await this.fetchWithTimeout(this.worker + encodeURIComponent(yUrl));
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return this.parseYahoo(await res.text(), intv);
-  },
+  async function fetchCandles(rawSym, intv = '1d', isIncremental = false) {
+    const rawTrim = String(rawSym || '').trim();
+    const upperRaw = rawTrim.toUpperCase();
+    const cachedTarget = resolvedSymbolCache.get(upperRaw) || upperRaw;
 
-  async queryYahoo(sym, intv, customRange = null) {
-    const rangeMap = { '60m': '730d', '1d': '2y', '1wk': '5y', '1mo': 'max' };
-    const range = customRange || rangeMap[intv] || '2y';
-    const hosts = ['query1.finance.yahoo.com', 'query2.finance.yahoo.com'];
-
-    for (const host of hosts) {
-      try {
-        const parsed = await this.queryYahooHost(host, sym, intv, range);
-        if (intv === '1wk' && !customRange && this.isDownsampledWeekly(parsed)) {
-          return await this.queryYahoo(sym, intv, '2y');
+    // 1. 純數字 4~6 碼（台股上市／上櫃）
+    if (/^\d{4,6}$/.test(cachedTarget)) {
+      const candidates = [`${cachedTarget}.TW`, `${cachedTarget}.TWO`];
+      let lastErr = null;
+      for (const c of candidates) {
+        try {
+          const res = await fetchYahooChart(c, intv, isIncremental);
+          resolvedSymbolCache.set(upperRaw, res.sym);
+          return res;
+        } catch (e) {
+          lastErr = e;
         }
-        return parsed;
-      } catch (e) {}
+      }
+      throw new Error(`查無 ${cachedTarget} 或連線逾時 (${lastErr?.message || ''})`);
     }
-    return null;
-  },
 
-  async fetchLatestBinancePrice(sym, intv, baseList) {
+    // 2. 先直接嘗試以輸入代號抓 K 線
     try {
-      const res = await this.fetchWithTimeout(
-        `https://api.binance.com/api/v3/ticker/price?symbol=${encodeURIComponent(sym)}&_=${Date.now()}`,
-        {},
-        2500
-      );
-      if (!res.ok) return baseList;
-      const json = await res.json();
-      const livePrice = Number(json?.price);
-      if (Number.isNaN(livePrice) || livePrice <= 0 || !Array.isArray(baseList) || !baseList.length) {
-        return baseList;
-      }
-
-      const nowSec = Math.floor(Date.now() / 1000);
-      const stepSec = intv === '60m' ? 3600 : (intv === '1d' ? 86400 : 0);
-      const nextList = baseList.map(b => ({ ...b }));
-      const last = nextList[nextList.length - 1];
-
-      if (stepSec > 0 && nowSec >= last.time + stepSec) {
-        const newTime = intv === '60m'
-          ? Math.floor(nowSec / 3600) * 3600
-          : Math.floor(nowSec / 86400) * 86400;
-        if (newTime > last.time) {
-          nextList.push({
-            time: newTime,
-            open: last.close,
-            high: Math.max(last.close, livePrice),
-            low: Math.min(last.close, livePrice),
-            close: livePrice,
-            volume: 0
-          });
-          return this.normalizeCandlesForInterval(nextList, intv);
+      return await fetchYahooChart(cachedTarget, intv, isIncremental);
+    } catch (firstErr) {
+      // 3. 查無資料時，自動透過 Yahoo Search API 比對正確代碼（如 MKS -> MKSI、或輸入公司名稱）
+      const canAutoSearch = !cachedTarget.endsWith('.TW') && !cachedTarget.endsWith('.TWO') && cachedTarget.length >= 2;
+      if (canAutoSearch) {
+        const searched = await searchYahooSymbolMeta(rawTrim);
+        if (searched && Array.isArray(searched.candidates)) {
+          for (const candSym of searched.candidates.slice(0, 3)) {
+            if (!candSym || candSym === cachedTarget) continue;
+            try {
+              const res = await fetchYahooChart(candSym, intv, isIncremental);
+              resolvedSymbolCache.set(upperRaw, candSym);
+              if (searched.symbol === candSym && searched.name && !nameCache[candSym]) {
+                nameCache[candSym] = searched.name;
+              }
+              return res;
+            } catch (e) {}
+          }
         }
       }
-
-      last.close = livePrice;
-      last.high = Math.max(last.high, livePrice);
-      last.low = Math.min(last.low, livePrice);
-      return nextList;
-    } catch (e) {
-      return baseList;
+      throw new Error(`查無 ${cachedTarget} 或連線逾時 (${firstErr?.message || ''})`);
     }
-  },
+  }
 
-  async fetchCandles(rawSym, intv, isIncremental = false) {
-    if (rawSym.endsWith('USDT')) {
-      const bMap = { '60m': '1h', '1d': '1d', '1wk': '1w', '1mo': '1M' };
-      const limit = isIncremental ? 10 : 1000;
-      const res = await this.fetchWithTimeout(
-        `https://api.binance.com/api/v3/klines?symbol=${encodeURIComponent(rawSym)}&interval=${bMap[intv] || '1d'}&limit=${limit}&_=${Date.now()}`
-      );
-      const mapped = (await res.json()).map(d => ({
-        time: Number(d.at(0)) / 1000,
-        open: Number(d.at(1)),
-        high: Number(d.at(2)),
-        low: Number(d.at(3)),
-        close: Number(d.at(4)),
-        volume: Number(d.at(5))
-      }));
-      const normalized = this.normalizeCandlesForInterval(mapped, intv);
-      const withLive = await this.fetchLatestBinancePrice(rawSym, intv, normalized);
-      return {
-        sym: rawSym,
-        data: withLive
-      };
+  function findNameFromSelect(sym, selectEl) {
+    if (!selectEl) return '';
+    const opt = [...selectEl.options].find(o => o.value === sym);
+    if (!opt) return '';
+    const txt = opt.textContent.trim();
+    const m = txt.match(/^(.+?)\s*\(/);
+    return m ? m[1].trim() : txt;
+  }
+
+  async function lookupSymbolNameWithMeta(rawSym, selectEl = null, favMap = {}) {
+    const rawTrim = String(rawSym || '').trim();
+    const upperRaw = rawTrim.toUpperCase();
+    const effectiveUpper = resolvedSymbolCache.get(upperRaw) || upperRaw;
+    const isNumeric = /^\d{4,6}$/.test(effectiveUpper);
+    const candidates = isNumeric ? [`${effectiveUpper}.TW`, `${effectiveUpper}.TWO`] : [effectiveUpper];
+
+    for (const c of candidates) {
+      if (nameCache[c]) return { symbol: c, name: nameCache[c], market: c.endsWith('.TWO') ? 'OTC上櫃' : (c.endsWith('.TW') ? 'TWSE上市' : '') };
+      if (favMap && favMap[c]) return { symbol: c, name: favMap[c], market: '' };
+      const fromSel = findNameFromSelect(c, selectEl);
+      if (fromSel) return { symbol: c, name: fromSel, market: '' };
     }
 
-    const candidates = /^[0-9]{4,6}[A-Z]?$/.test(rawSym) ? [`${rawSym}.TW`, `${rawSym}.TWO`] : [rawSym];
-    const quickRange = isIncremental ? (intv === '60m' ? '2d' : '1mo') : null;
-
-    for (const cSym of candidates) {
-      const data = await this.queryYahoo(cSym, intv, quickRange);
-      if (data) return { sym: cSym, data };
+    const searched = await searchYahooSymbolMeta(rawTrim);
+    if (searched && searched.symbol) {
+      resolvedSymbolCache.set(upperRaw, searched.symbol);
+      if (searched.name) {
+        nameCache[searched.symbol] = searched.name;
+        if (isNumeric) nameCache[effectiveUpper] = searched.name;
+      }
+      return { symbol: searched.symbol, name: searched.name, market: searched.market || '' };
     }
-    throw new Error(`查無 ${rawSym} 或連線逾時`);
-  },
 
-  computeIndicators(candles) {
+    return { symbol: candidates[0], name: '', market: '' };
+  }
+
+  async function fetchChineseName(sym, selectEl = null, favMap = {}) {
+    const meta = await lookupSymbolNameWithMeta(sym, selectEl, favMap);
+    return meta.name || sym;
+  }
+
+  function computeIndicators(candles) {
     const maPeriods = [3, 6, 18, 60, 120, 240];
-    const volPeriods = [5, 10];
-    const maSeries = Object.fromEntries(maPeriods.map(p => [p, []]));
-    const volMaSeries = Object.fromEntries(volPeriods.map(p => [p, []]));
+    const volMaPeriods = [5, 10];
+    const bbPeriod = 20, bbMult = 2;
+
+    const maSeries = {};
+    maPeriods.forEach(p => { maSeries[p] = []; });
+
+    const volMaSeries = {};
+    volMaPeriods.forEach(p => { volMaSeries[p] = []; });
+
     const bbUpper = [], bbMid = [], bbLower = [];
     const byTime = new Map();
 
-    const prefixClose = [0];
-    const prefixVol = [0];
-    for (let i = 0; i < candles.length; i++) {
-      prefixClose.push(prefixClose[i] + candles[i].close);
-      prefixVol.push(prefixVol[i] + (candles[i].volume || 0));
-    }
+    const closes = candles.map(d => d.close);
+    const vols = candles.map(d => d.volume || 0);
 
     for (let i = 0; i < candles.length; i++) {
       const t = candles[i].time;
-      const info = { ma: {}, volMa: {}, bb: null };
+      const entry = { ma: {}, volMa: {}, bb: null };
 
-      for (const p of maPeriods) {
-        if (i >= p - 1) {
-          const val = Number(((prefixClose[i + 1] - prefixClose[i + 1 - p]) / p).toFixed(2));
+      maPeriods.forEach(p => {
+        if (i + 1 >= p) {
+          let sum = 0;
+          for (let j = i - p + 1; j <= i; j++) sum += closes[j];
+          const val = Number((sum / p).toFixed(2));
           maSeries[p].push({ time: t, value: val });
-          info.ma[p] = val;
+          entry.ma[p] = val;
         }
-      }
+      });
 
-      for (const p of volPeriods) {
-        if (i >= p - 1) {
-          const val = Math.round((prefixVol[i + 1] - prefixVol[i + 1 - p]) / p);
+      volMaPeriods.forEach(p => {
+        if (i + 1 >= p) {
+          let sum = 0;
+          for (let j = i - p + 1; j <= i; j++) sum += vols[j];
+          const val = Math.round(sum / p);
           volMaSeries[p].push({ time: t, value: val });
-          info.volMa[p] = val;
+          entry.volMa[p] = val;
         }
-      }
+      });
 
-      if (i >= 19) {
-        const mean = (prefixClose[i + 1] - prefixClose[i - 19]) / 20;
-        let sqDiffSum = 0;
-        for (let j = i - 19; j <= i; j++) {
-          const diff = candles[j].close - mean;
-          sqDiffSum += diff * diff;
+      if (i + 1 >= bbPeriod) {
+        let sum = 0;
+        for (let j = i - bbPeriod + 1; j <= i; j++) sum += closes[j];
+        const mean = sum / bbPeriod;
+        let sqSum = 0;
+        for (let j = i - bbPeriod + 1; j <= i; j++) {
+          const diff = closes[j] - mean;
+          sqSum += diff * diff;
         }
-        const std = Math.sqrt(sqDiffSum / 20);
+        const std = Math.sqrt(sqSum / bbPeriod);
+        const up = Number((mean + bbMult * std).toFixed(2));
         const mid = Number(mean.toFixed(2));
-        const up = Number((mean + 2 * std).toFixed(2));
-        const low = Number((mean - 2 * std).toFixed(2));
-        bbMid.push({ time: t, value: mid });
+        const low = Number((mean - bbMult * std).toFixed(2));
         bbUpper.push({ time: t, value: up });
+        bbMid.push({ time: t, value: mid });
         bbLower.push({ time: t, value: low });
-        info.bb = { up, mid, low };
+        entry.bb = { up, mid, low };
       }
 
-      byTime.set(t, info);
+      byTime.set(t, entry);
     }
 
     return { maSeries, volMaSeries, bbUpper, bbMid, bbLower, byTime };
   }
-};
+
+  return {
+    nameCache,
+    normalizeTickerAlias,
+    fetchCandles,
+    normalizeCandlesForInterval,
+    lookupSymbolNameWithMeta,
+    fetchChineseName,
+    computeIndicators
+  };
+})();
