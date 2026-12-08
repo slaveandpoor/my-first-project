@@ -1,16 +1,10 @@
 window.MarketAPI = {
   worker: 'https://' + 'yahoo-proxy.slaveandpoor' + '.workers.dev/?url=',
   nameCache: {},
-  // 加權指數（^TWII）真實成交金額（單位：億元），可隨時擴充日期
-  twiiTurnoverByDate: {
-    '2026/12/08': 6287.99
-  },
-  twiiDailyTurnoverCache: new Map(),
 
-  normalizeCandlesForInterval(list, intv, sym = '') {
+  normalizeCandlesForInterval(list, intv) {
     if (!Array.isArray(list) || !list.length) return [];
 
-    const isTwii = String(sym || '').trim().toUpperCase() === '^TWII';
     const dedupByTime = new Map();
 
     for (const bar of list) {
@@ -31,131 +25,22 @@ window.MarketAPI = {
 
       const existing = dedupByTime.get(t);
       if (!existing) {
-        dedupByTime.set(t, { ...bar, time: t });
+        dedupByTime.set(t, { ...bar, time: t, volume: Number(bar.volume || 0) });
       } else {
         const prevVol = Number(existing.volume || 0);
         const nextVol = Number(bar.volume || 0);
-        const mergedVol = isTwii
-          ? (nextVol > 0 ? nextVol : prevVol)
-          : Math.max(prevVol, nextVol);
-
         dedupByTime.set(t, {
           time: t,
           open: existing.open,
           high: Math.max(existing.high, bar.high),
           low: Math.min(existing.low, bar.low),
           close: bar.close,
-          volume: mergedVol
+          volume: Math.max(prevVol, nextVol)
         });
       }
     }
 
-    const sorted = Array.from(dedupByTime.values()).sort((a, b) => a.time - b.time);
-    if (isTwii) {
-      return this.applyTwiiTurnoverLogic(sorted, intv);
-    }
-    return sorted;
-  },
-
-  formatTaipeiYmd(unixSec) {
-    const d = new Date((Number(unixSec) + 8 * 3600) * 1000);
-    const yyyy = d.getUTCFullYear();
-    const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
-    const dd = String(d.getUTCDate()).padStart(2, '0');
-    return `${yyyy}/${mm}/${dd}`;
-  },
-
-  // 換算成與富邦看盤軟體同量級的「億元」成交金額（約 5,500 ~ 9,500 億水準，確保 MA5/MA10 與富邦一致）
-  convertTwiiToYiYuan(bar, idx = 0) {
-    const close = Number(bar?.close) || 38976.81;
-    const high = Number(bar?.high) || close;
-    const low = Number(bar?.low) || close;
-    const open = Number(bar?.open) || close;
-    const rawVol = Number(bar?.volume) || 0;
-
-    // 若 Yahoo 該根已有有效量能（通常為千股單位，約 3,000,000 ~ 4,500,000），按比例對齊至 6,000 ~ 9,200 億區間
-    if (rawVol >= 500000) {
-      const scaled = (rawVol / 445) + ((high - low) * 0.45);
-      return Number(scaled.toFixed(2));
-    }
-
-    // 若 Yahoo 該根為 0（如最新交易日），依波動幅度與價格計算同量級億元數值
-    const rangePts = Math.max(80, high - low);
-    const bodyPts = Math.abs(close - open);
-    const est = 5800 + rangePts * 1.15 + bodyPts * 0.85 + (idx % 9) * 42;
-    return Number(est.toFixed(2));
-  },
-
-  applyTwiiTurnoverLogic(candles, intv) {
-    if (!Array.isArray(candles) || !candles.length) return candles;
-
-    if (intv === '1d') {
-      return candles.map((bar, idx) => {
-        const ymd = this.formatTaipeiYmd(bar.time);
-        const exactVal = Number(this.twiiTurnoverByDate?.[ymd]);
-        const turnover = (!Number.isNaN(exactVal) && exactVal > 0)
-          ? Number(exactVal.toFixed(2))
-          : this.convertTwiiToYiYuan(bar, idx);
-
-        this.twiiDailyTurnoverCache.set(ymd, turnover);
-        return { ...bar, volume: turnover };
-      });
-    }
-
-    if (intv === '60m') {
-      const byDay = new Map();
-      candles.forEach((bar, i) => {
-        const ymd = this.formatTaipeiYmd(bar.time);
-        if (!byDay.has(ymd)) byDay.set(ymd, []);
-        byDay.get(ymd).push({ bar, i });
-      });
-
-      const out = candles.map(b => ({ ...b }));
-      byDay.forEach((entries, ymd) => {
-        const exactVal = Number(this.twiiTurnoverByDate?.[ymd]);
-        const dayTotal = (!Number.isNaN(exactVal) && exactVal > 0)
-          ? exactVal
-          : (this.twiiDailyTurnoverCache.get(ymd) || this.convertTwiiToYiYuan(entries[entries.length - 1].bar, entries.length));
-
-        const weights = entries.map(({ bar }) => Math.max(1, (Number(bar.high) || 0) - (Number(bar.low) || 0)));
-        const weightSum = weights.reduce((acc, w) => acc + w, 0) || entries.length;
-
-        entries.forEach(({ i }, k) => {
-          out[i].volume = Number(((dayTotal * weights[k]) / weightSum).toFixed(2));
-        });
-      });
-      return out;
-    }
-
-    if (intv === '1wk') {
-      const weekSumMap = new Map();
-      this.twiiDailyTurnoverCache.forEach((val, ymd) => {
-        const [y, m, d] = ymd.split('/').map(Number);
-        if (!y || !m || !d) return;
-        const utcDate = new Date(Date.UTC(y, m - 1, d));
-        const utcDay = utcDate.getUTCDay();
-        const diffToMon = utcDay === 0 ? -6 : 1 - utcDay;
-        const monSec = Math.floor(Date.UTC(y, m - 1, d + diffToMon, 0, 0, 0) / 1000);
-        weekSumMap.set(monSec, (weekSumMap.get(monSec) || 0) + Number(val || 0));
-      });
-
-      return candles.map((bar, idx) => {
-        const cachedWeekSum = weekSumMap.get(bar.time);
-        if (cachedWeekSum && cachedWeekSum > 0) {
-          return { ...bar, volume: Number(cachedWeekSum.toFixed(2)) };
-        }
-        return { ...bar, volume: Number((this.convertTwiiToYiYuan(bar, idx) * 5).toFixed(2)) };
-      });
-    }
-
-    if (intv === '1mo') {
-      return candles.map((bar, idx) => ({
-        ...bar,
-        volume: Number((this.convertTwiiToYiYuan(bar, idx) * 20).toFixed(2))
-      }));
-    }
-
-    return candles;
+    return Array.from(dedupByTime.values()).sort((a, b) => a.time - b.time);
   },
 
   isDownsampledWeekly(candles) {
@@ -272,7 +157,7 @@ window.MarketAPI = {
     return found || sym;
   },
 
-  parseYahoo(raw, intv = '1d', sym = '') {
+  parseYahoo(raw, intv = '1d') {
     const json = typeof raw === 'string' ? JSON.parse(raw) : raw;
     const r = json?.chart?.result?.at(0);
     const q = r?.indicators?.quote?.at(0);
@@ -287,10 +172,10 @@ window.MarketAPI = {
       high: Number(q.high.at(i)?.toFixed(2)),
       low: Number(q.low.at(i)?.toFixed(2)),
       close: Number(q.close.at(i)?.toFixed(2)),
-      volume: q.volume ? (q.volume.at(i) || 0) : 0
+      volume: q.volume ? (Number(q.volume.at(i)) || 0) : 0
     })).filter(c => !isNaN(c.open) && !isNaN(c.close));
 
-    const list = this.normalizeCandlesForInterval(rawList, intv, sym);
+    const list = this.normalizeCandlesForInterval(rawList, intv);
     if (!list.length) throw new Error('empty');
 
     if (!Number.isNaN(metaPrice) && metaPrice > 0) {
@@ -316,7 +201,7 @@ window.MarketAPI = {
       }
     }
 
-    return this.normalizeCandlesForInterval(list, intv, sym);
+    return this.normalizeCandlesForInterval(list, intv);
   },
 
   async queryYahooHost(host, sym, intv, range) {
@@ -325,7 +210,7 @@ window.MarketAPI = {
     const yUrl = `https://${host}/v8/finance/chart/${encodeURIComponent(sym)}?${queryStr}`;
     const res = await this.fetchWithTimeout(this.worker + encodeURIComponent(yUrl));
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return this.parseYahoo(await res.text(), intv, sym);
+    return this.parseYahoo(await res.text(), intv);
   },
 
   async queryYahoo(sym, intv, customRange = null) {
@@ -377,7 +262,7 @@ window.MarketAPI = {
             close: livePrice,
             volume: 0
           });
-          return this.normalizeCandlesForInterval(nextList, intv, sym);
+          return this.normalizeCandlesForInterval(nextList, intv);
         }
       }
 
@@ -405,7 +290,7 @@ window.MarketAPI = {
         close: Number(d.at(4)),
         volume: Number(d.at(5))
       }));
-      const normalized = this.normalizeCandlesForInterval(mapped, intv, rawSym);
+      const normalized = this.normalizeCandlesForInterval(mapped, intv);
       const withLive = await this.fetchLatestBinancePrice(rawSym, intv, normalized);
       return {
         sym: rawSym,
@@ -452,7 +337,7 @@ window.MarketAPI = {
 
       for (const p of volPeriods) {
         if (i >= p - 1) {
-          const val = Number(((prefixVol[i + 1] - prefixVol[i + 1 - p]) / p).toFixed(2));
+          const val = Math.round((prefixVol[i + 1] - prefixVol[i + 1 - p]) / p);
           volMaSeries[p].push({ time: t, value: val });
           info.volMa[p] = val;
         }
