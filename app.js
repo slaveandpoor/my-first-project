@@ -3707,7 +3707,15 @@ function initApp() {
     if (currentInterval === '1mo') return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}`;
     return currentInterval === '60m' ? `${ymd} ${String(d.getHours()).padStart(2, '0')}:00` : ymd;
   };
-  const fmtVol = v => (currentSymbol.endsWith('.TW') || currentSymbol.endsWith('.TWO')) ? `${Math.round(v / 1000).toLocaleString()} 張` : Math.round(v).toLocaleString();
+  const fmtVol = v => {
+    const val = Number(v || 0);
+    if (currentSymbol === '^TWII') {
+      return `${val.toLocaleString('zh-TW', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} 億`;
+    }
+    return (currentSymbol.endsWith('.TW') || currentSymbol.endsWith('.TWO'))
+      ? `${Math.round(val / 1000).toLocaleString()} 張`
+      : Math.round(val).toLocaleString();
+  };
 
   function updateDeductionMarkers() {
     if (!toggleDeduct.checked || !lastCandles.length) { deductSeries.setMarkers([]); return; }
@@ -3948,7 +3956,7 @@ function initApp() {
       if (!silent) {
         currentSymbol = res.sym;
         saveLastViewedState(currentSymbol, currentInterval);
-        lastCandles = window.MarketAPI.normalizeCandlesForInterval(res.data, intv);
+        lastCandles = window.MarketAPI.normalizeCandlesForInterval(res.data, intv, currentSymbol);
         const customMatch = findWatchlistItem(currentSymbol);
         const builtinMatch = findBuiltinWatchlistItem(currentSymbol);
         currentName = customMatch?.item?.label || builtinMatch?.item?.label || await window.MarketAPI.fetchChineseName(currentSymbol, symbolSelect, favMap);
@@ -3963,7 +3971,7 @@ function initApp() {
         renderAllSeries(lastCandles, true);
         subscribeCloud(currentSymbol, currentInterval);
       } else if (res.data.length && lastCandles.length) {
-        lastCandles = window.MarketAPI.normalizeCandlesForInterval([...lastCandles, ...res.data], intv);
+        lastCandles = window.MarketAPI.normalizeCandlesForInterval([...lastCandles, ...res.data], intv, currentSymbol);
         renderAllSeries(lastCandles, false);
       }
     } catch (err) {
@@ -4159,16 +4167,19 @@ function initApp() {
     } else {
       const p1 = pendingPoint, p2 = pt; pendingPoint = null; hoverPoint = null; renderDrawings();
       if (tool === 'textBox') { openCreateNoteModal(p1, p2); return; }
+      pushUndoSnapshot();
       const newShape = { id: Date.now(), interval: currentInterval, type: tool, p1, p2, color, lineWidth };
       if (tool === 'rect') {
         const ratios = getRatios();
         newShape.ratios = ratios; newShape.p1LabelHidden = true; newShape.p2LabelHidden = true;
         newShape.ratioConfigs = ratios.map(() => ({ showLine: true, showLabel: false, labelPos: null }));
+      } else if (tool === 'box') {
+        newShape.showMidLine = true; newShape.showMidPrice = false;
+      } else if (tool === 'trend' || tool === 'ray') {
+        newShape.p1LabelHidden = true; newShape.p2LabelHidden = true;
+      } else if (tool === 'measure') {
+        newShape.p1LabelHidden = true; newShape.p2LabelHidden = true; newShape.labelHidden = false;
       }
-      if (tool === 'box') { newShape.showMidLine = true; newShape.showMidPrice = false; }
-      if (tool === 'trend' || tool === 'ray') { newShape.p1LabelHidden = true; newShape.p2LabelHidden = true; }
-      if (tool === 'measure') { newShape.p1LabelHidden = true; newShape.p2LabelHidden = true; newShape.labelHidden = false; }
-      pushUndoSnapshot();
       await docRef.set({ interval: currentInterval, shapes: firebase.firestore.FieldValue.arrayUnion(newShape) }, { merge: true });
       updateStatusText();
     }
@@ -4176,149 +4187,182 @@ function initApp() {
 
   if (favBtn) {
     favBtn.onclick = async () => {
-      const sym = normalizeSymbolCode(currentSymbol);
-      const existing = findWatchlistItem(sym);
+      const targetSym = normalizeSymbolCode(currentSymbol);
+      if (!targetSym) return;
+      const existing = findWatchlistItem(targetSym);
       if (existing) {
-        if (!confirm(`確定要從「${existing.group.name}」移除 ${existing.item.label || sym} (${sym}) 嗎？`)) return;
         existing.group.items.splice(existing.iIdx, 1);
+        if (pendingInsertAfterIndex !== null && wlTargetGroupSelect?.value === existing.group.id) {
+          if (pendingInsertAfterIndex === existing.iIdx) pendingInsertAfterIndex = null;
+          else if (pendingInsertAfterIndex > existing.iIdx) pendingInsertAfterIndex -= 1;
+        }
         await saveWatchlistGroups();
-        statusBadge.style.color = '#90caf9';
-        statusBadge.textContent = `🗑️ 已自「${existing.group.name}」移除 ${existing.item.label || sym}`;
-        return;
+        statusBadge.style.color = '#90caf9'; statusBadge.textContent = `☆ 已從「${existing.group.name}」移除 ${currentName}`;
+      } else {
+        if (!watchlistGroups.length) watchlistGroups.push({ id: 'grp_default', name: '我的自選股', items: [] });
+        const targetGrp = watchlistGroups.find(g => g.id === wlTargetGroupSelect?.value) || watchlistGroups[0];
+        const labelToSave = (currentName && currentName !== targetSym) ? currentName : targetSym;
+        if (pendingInsertAfterIndex !== null && wlTargetGroupSelect?.value === targetGrp.id && pendingInsertAfterIndex >= 0 && pendingInsertAfterIndex < targetGrp.items.length) {
+          targetGrp.items.splice(pendingInsertAfterIndex + 1, 0, { symbol: targetSym, label: labelToSave });
+          pendingInsertAfterIndex = null;
+        } else {
+          targetGrp.items.push({ symbol: targetSym, label: labelToSave });
+        }
+        activeGroupId = targetGrp.id;
+        await saveWatchlistGroups();
+        statusBadge.style.color = '#ffeb3b'; statusBadge.textContent = `★ 已加入「${targetGrp.name}」：${labelToSave}`;
       }
-      const builtinMatch = findBuiltinWatchlistItem(sym);
-      const labelToSave = (currentName && currentName !== sym) ? currentName : (builtinMatch?.item?.label || await window.MarketAPI.fetchChineseName(sym, symbolSelect, favMap));
-      const targetGroup = watchlistGroups.find(g => g.id === activeGroupId) || watchlistGroups[0];
-      if (!targetGroup) return;
-      if (!targetGroup.items) targetGroup.items = [];
-      targetGroup.items.push({ symbol: sym, label: labelToSave });
-      await saveWatchlistGroups();
-      statusBadge.style.color = '#4caf50';
-      statusBadge.textContent = `⭐ 已加入「${targetGroup.name}」：${labelToSave} (${sym})`;
     };
   }
 
-  if (manageFavBtn && watchlistBackdrop) {
+  if (manageFavBtn) {
     manageFavBtn.onclick = () => {
-      pendingInsertAfterIndex = null;
-      if (wlLookupHint) wlLookupHint.textContent = '';
       renderWatchlistManagerModal();
       watchlistBackdrop.classList.add('open');
       setTimeout(() => wlAddSymInput?.focus(), 30);
     };
   }
-  if (closeWlBtn && watchlistBackdrop) closeWlBtn.onclick = () => { pendingInsertAfterIndex = null; watchlistBackdrop.classList.remove('open'); };
-  if (watchlistBackdrop) watchlistBackdrop.onclick = e => { if (e.target === watchlistBackdrop) { pendingInsertAfterIndex = null; watchlistBackdrop.classList.remove('open'); } };
-
-  if (wlAddGroupBtn && wlNewGroupInput) {
-    const createGroupHandler = async () => {
-      const gName = wlNewGroupInput.value.trim();
-      if (!gName) return;
-      const newGrp = { id: 'grp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), name: gName, items: [] };
-      watchlistGroups.push(newGrp);
-      const nextUnified = [...getOrderedAllGroups(), { ...newGrp, isBuiltin: false }];
-      await saveUnifiedGroupOrder(nextUnified);
-      wlNewGroupInput.value = '';
-      if (wlTargetGroupSelect) { wlTargetGroupSelect.value = newGrp.id; pendingInsertAfterIndex = null; syncInsertControls(); }
-    };
-    wlAddGroupBtn.onclick = createGroupHandler;
-    wlNewGroupInput.onkeydown = e => { if (e.key === 'Enter') createGroupHandler(); };
-  }
+  if (closeWlBtn) closeWlBtn.onclick = () => watchlistBackdrop.classList.remove('open');
+  if (watchlistBackdrop) watchlistBackdrop.onclick = e => { if (e.target === watchlistBackdrop) watchlistBackdrop.classList.remove('open'); };
 
   if (wlTargetGroupSelect) {
-    wlTargetGroupSelect.onchange = () => { pendingInsertAfterIndex = null; syncInsertControls(); renderWatchlistManagerModal(); };
+    wlTargetGroupSelect.onchange = () => {
+      pendingInsertAfterIndex = null; syncInsertControls(); renderWatchlistManagerModal();
+      if (wlLookupHint) wlLookupHint.textContent = '';
+    };
   }
   if (wlInsertAfterSelect) {
-    wlInsertAfterSelect.onchange = () => { pendingInsertAfterIndex = wlInsertAfterSelect.value === '' ? null : Number(wlInsertAfterSelect.value); syncInsertControls(); renderWatchlistManagerModal(); };
+    wlInsertAfterSelect.onchange = () => {
+      pendingInsertAfterIndex = wlInsertAfterSelect.value === '' ? null : Number(wlInsertAfterSelect.value);
+      syncInsertControls(); renderWatchlistManagerModal();
+    };
   }
   if (wlCancelInsertBtn) {
-    wlCancelInsertBtn.onclick = () => { pendingInsertAfterIndex = null; syncInsertControls(); renderWatchlistManagerModal(); if (wlLookupHint) wlLookupHint.textContent = ''; };
+    wlCancelInsertBtn.onclick = () => {
+      pendingInsertAfterIndex = null; syncInsertControls(); renderWatchlistManagerModal();
+      if (wlLookupHint) wlLookupHint.textContent = '已取消插入位置，將加在群組最後面';
+    };
   }
 
+  if (wlAddGroupBtn) {
+    wlAddGroupBtn.onclick = async () => {
+      const gName = (wlNewGroupInput?.value || '').trim();
+      if (!gName) return;
+      const newGrp = { id: `grp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, name: gName, items: [] };
+      watchlistGroups.push(newGrp);
+      if (!unifiedGroupOrder.length) {
+        unifiedGroupOrder = getOrderedAllGroups().map(g => g.id);
+        if (!unifiedGroupOrder.includes(newGrp.id)) unifiedGroupOrder.push(newGrp.id);
+      } else {
+        unifiedGroupOrder.push(newGrp.id);
+      }
+      saveLocalUnifiedOrder();
+      if (wlNewGroupInput) wlNewGroupInput.value = '';
+      if (wlTargetGroupSelect) wlTargetGroupSelect.value = newGrp.id;
+      pendingInsertAfterIndex = null; activeGroupId = newGrp.id;
+      await saveWatchlistGroups();
+    };
+  }
+  if (wlNewGroupInput) {
+    wlNewGroupInput.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); wlAddGroupBtn?.click(); } };
+  }
+
+  let lookupDebounceTimer = null;
   if (wlLookupNameBtn) wlLookupNameBtn.onclick = async () => { await autoPreviewSymbolName(true); };
   if (wlAddSymInput) {
-    let previewTimer = null;
     wlAddSymInput.oninput = () => {
-      clearTimeout(previewTimer);
-      const val = wlAddSymInput.value.trim();
-      if (!val) { if (wlLookupHint) wlLookupHint.textContent = ''; return; }
-      previewTimer = setTimeout(() => { autoPreviewSymbolName(false); }, 350);
+      if (wlAddNameInput) wlAddNameInput.value = '';
+      if (lookupDebounceTimer) clearTimeout(lookupDebounceTimer);
+      const raw = wlAddSymInput.value.trim();
+      if (!raw) { if (wlLookupHint) wlLookupHint.textContent = ''; return; }
+      lookupDebounceTimer = setTimeout(() => { autoPreviewSymbolName(false); }, 350);
     };
     wlAddSymInput.onkeydown = async e => {
-      if (e.key === 'Enter') { e.preventDefault(); clearTimeout(previewTimer); await autoPreviewSymbolName(false); wlAddNameInput?.focus(); }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        if (lookupDebounceTimer) clearTimeout(lookupDebounceTimer);
+        if (!wlAddNameInput?.value.trim()) await autoPreviewSymbolName(false);
+        wlAddItemBtn?.click();
+      }
     };
   }
 
-  if (wlAddItemBtn && wlAddSymInput) {
+  if (wlAddItemBtn) {
     wlAddItemBtn.onclick = async () => {
-      const rawSym = wlAddSymInput.value.trim();
+      const rawSym = (wlAddSymInput?.value || '').trim();
       if (!rawSym) return;
+      if (lookupDebounceTimer) clearTimeout(lookupDebounceTimer);
+
       let sym = normalizeSymbolCode(rawSym);
-      let customLabel = wlAddNameInput?.value.trim() || '';
-      if (!customLabel || /^\d{4,6}$/.test(rawSym.trim())) {
+      let label = (wlAddNameInput?.value || '').trim();
+      if (!label) {
         const meta = await autoPreviewSymbolName(false);
         if (meta.symbol) sym = meta.symbol;
-        if (!customLabel && meta.name) {
-          customLabel = meta.name;
-          if (wlAddNameInput) wlAddNameInput.value = customLabel;
-        }
+        label = meta.name || sym;
+      } else if (/^[0-9]{4,6}[A-Z]?$/i.test(rawSym)) {
+        const resolved = await window.MarketAPI.resolveTaiwanExchangeSymbol(rawSym);
+        if (resolved) sym = resolved;
       }
-      const label = customLabel || sym;
-      const grp = watchlistGroups.find(g => g.id === wlTargetGroupSelect?.value) || watchlistGroups[0];
-      if (!grp) return;
-      if (!grp.items) grp.items = [];
 
-      const existingInTargetIdx = grp.items.findIndex(it => normalizeSymbolCode(it.symbol) === sym);
-      if (existingInTargetIdx !== -1) {
-        grp.items[existingInTargetIdx].label = label;
-        if (pendingInsertAfterIndex !== null) {
-          const [moved] = grp.items.splice(existingInTargetIdx, 1);
-          const adjustedIdx = existingInTargetIdx < pendingInsertAfterIndex ? pendingInsertAfterIndex : pendingInsertAfterIndex + 1;
-          const insertAt = Math.max(0, Math.min(grp.items.length, adjustedIdx));
-          grp.items.splice(insertAt, 0, moved);
+      const grpId = wlTargetGroupSelect?.value || watchlistGroups[0]?.id;
+      const grp = watchlistGroups.find(g => g.id === grpId) || watchlistGroups[0];
+      if (!grp) return;
+
+      const existingInGrpIdx = (grp.items || []).findIndex(it => normalizeSymbolCode(it.symbol) === sym);
+      if (existingInGrpIdx !== -1) {
+        grp.items[existingInGrpIdx].label = label;
+        const movingItem = grp.items[existingInGrpIdx];
+        if (pendingInsertAfterIndex !== null && pendingInsertAfterIndex >= 0 && pendingInsertAfterIndex < grp.items.length) {
+          grp.items.splice(existingInGrpIdx, 1);
+          const adjustedIdx = existingInGrpIdx < pendingInsertAfterIndex ? pendingInsertAfterIndex : pendingInsertAfterIndex + 1;
+          grp.items.splice(Math.min(grp.items.length, adjustedIdx), 0, movingItem);
           pendingInsertAfterIndex = null;
         }
       } else {
-        const newItem = { symbol: sym, label };
-        if (pendingInsertAfterIndex !== null) {
-          const insertAt = Math.max(0, Math.min(grp.items.length, pendingInsertAfterIndex + 1));
-          grp.items.splice(insertAt, 0, newItem);
+        const newEntry = { symbol: sym, label };
+        if (pendingInsertAfterIndex !== null && pendingInsertAfterIndex >= 0 && pendingInsertAfterIndex < grp.items.length) {
+          grp.items.splice(pendingInsertAfterIndex + 1, 0, newEntry);
           pendingInsertAfterIndex = null;
         } else {
-          grp.items.push(newItem);
+          grp.items.push(newEntry);
         }
       }
 
-      if (normalizeSymbolCode(currentSymbol) === sym) {
-        currentName = label;
-        if (lastCandles.length) updateLegends(lastCandles.at(-1));
-        updateStatusText();
-      }
-      await saveWatchlistGroups();
-      wlAddSymInput.value = '';
+      if (wlAddSymInput) wlAddSymInput.value = '';
       if (wlAddNameInput) wlAddNameInput.value = '';
-      if (wlLookupHint) wlLookupHint.textContent = `✅ 已更新「${grp.name}」：${label} (${sym})`;
+      if (wlLookupHint) wlLookupHint.textContent = `✅ 已加入「${grp.name}」：${label} (${sym})`;
+      activeGroupId = grp.id;
+      await saveWatchlistGroups();
     };
   }
+  if (wlAddNameInput) {
+    wlAddNameInput.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); wlAddItemBtn?.click(); } };
+  }
 
-  symbolSelect.onchange = e => {
-    const chosen = e.target.value;
-    const matchedWl = findWatchlistItem(chosen);
-    const matchedBuiltin = findBuiltinWatchlistItem(chosen);
-    if (matchedWl) { activeGroupId = matchedWl.group.id; renderGroupSwitcherBar(); }
-    else if (matchedBuiltin) { activeGroupId = matchedBuiltin.group.id; renderGroupSwitcherBar(); }
-    switchSymbol(chosen);
+  toggleMa.onchange = () => { applyVisibility(); if (lastCandles.length) updateLegends(lastCandles[keyboardBarIndex >= 0 ? keyboardBarIndex : lastCandles.length - 1]); };
+  toggleBb.onchange = () => { applyVisibility(); if (lastCandles.length) updateLegends(lastCandles[keyboardBarIndex >= 0 ? keyboardBarIndex : lastCandles.length - 1]); };
+  toggleDeduct.onchange = () => updateDeductionMarkers();
+
+  symbolSelect.onchange = () => {
+    if (!symbolSelect.value) return;
+    const selectedOpt = symbolSelect.options[symbolSelect.selectedIndex];
+    const parentOg = selectedOpt?.parentElement?.tagName === 'OPTGROUP' ? selectedOpt.parentElement : null;
+    if (parentOg && parentOg.id !== 'fav-group') {
+      const grpId = parentOg.dataset.customWl === '1'
+        ? watchlistGroups.find(g => `⭐ ${g.name}` === parentOg.label)?.id
+        : slugifyBuiltinGroupId(parentOg.label);
+      if (grpId) { activeGroupId = grpId; renderGroupSwitcherBar(); }
+    }
+    switchSymbol(symbolSelect.value);
   };
-  intervalSelect.onchange = e => {
-    currentInterval = e.target.value;
+  intervalSelect.onchange = () => {
+    currentInterval = intervalSelect.value;
     saveLastViewedState(currentSymbol, currentInterval);
     switchSymbol(currentSymbol, { preserveTimeRange: false });
   };
-  searchBtn.onclick = () => { if (customInput.value.trim()) switchSymbol(customInput.value.trim()); };
-  customInput.onkeydown = e => { if (e.key === 'Enter' && customInput.value.trim()) switchSymbol(customInput.value.trim()); };
-  toggleMa.onchange = () => { applyVisibility(); if (lastCandles.length) updateLegends(lastCandles.at(-1)); };
-  toggleBb.onchange = () => { applyVisibility(); if (lastCandles.length) updateLegends(lastCandles.at(-1)); };
-  toggleDeduct.onchange = () => { updateDeductionMarkers(); if (lastCandles.length) updateLegends(lastCandles.at(-1)); };
+  searchBtn.onclick = () => switchSymbol(customInput.value);
+  customInput.onkeydown = e => { if (e.key === 'Enter') switchSymbol(customInput.value); };
 
-  switchSymbol(currentSymbol);
+  syncAllChartSizes();
+  switchSymbol(currentSymbol, { preserveTimeRange: false });
 }
