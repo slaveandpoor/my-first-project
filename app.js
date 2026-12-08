@@ -3707,15 +3707,9 @@ function initApp() {
     if (currentInterval === '1mo') return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}`;
     return currentInterval === '60m' ? `${ymd} ${String(d.getHours()).padStart(2, '0')}:00` : ymd;
   };
-  const fmtVol = v => {
-    const val = Number(v || 0);
-    if (currentSymbol === '^TWII') {
-      return `${val.toLocaleString('zh-TW', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} 億`;
-    }
-    return (currentSymbol.endsWith('.TW') || currentSymbol.endsWith('.TWO'))
-      ? `${Math.round(val / 1000).toLocaleString()} 張`
-      : Math.round(val).toLocaleString();
-  };
+  const fmtVol = v => (currentSymbol.endsWith('.TW') || currentSymbol.endsWith('.TWO'))
+    ? `${Math.round((v || 0) / 1000).toLocaleString()} 張`
+    : Math.round(v || 0).toLocaleString();
 
   function updateDeductionMarkers() {
     if (!toggleDeduct.checked || !lastCandles.length) { deductSeries.setMarkers([]); return; }
@@ -3872,487 +3866,469 @@ function initApp() {
 
   db.collection('user_settings').doc('unified_group_order_v1').onSnapshot(doc => {
     if (doc.exists && Array.isArray(doc.data().order) && doc.data().order.length > 0) {
-      unifiedGroupOrder = doc.data().order;
+      unifiedGroupOrder = doc.data().order.filter(Boolean); saveLocalUnifiedOrder();
       syncGroupArraysFromUnifiedList(getOrderedAllGroups());
-      renderGroupSwitcherBar();
+      favMap = getFlatFavMap(); saveLocalWatchlist();
+      renderWatchlistDropdown(); renderGroupSwitcherBar();
       if (watchlistBackdrop?.classList.contains('open')) renderWatchlistManagerModal();
     }
-  });
+  }, err => console.warn('群組排序監聽失敗:', err));
 
   db.collection('user_settings').doc('watchlist_groups_v1').onSnapshot(async doc => {
     if (doc.exists && Array.isArray(doc.data().groups) && doc.data().groups.length > 0) {
-      watchlistGroups = doc.data().groups;
+      watchlistGroups = doc.data().groups.map(g => ({
+        id: g.id || ('grp_' + Math.random().toString(36).slice(2, 8)),
+        name: String(g.name || '未命名族群').trim() || '未命名族群',
+        items: Array.isArray(g.items) ? g.items.map(it => ({ symbol: normalizeSymbolCode(it.symbol), label: String(it.label || it.symbol || '').trim() })).filter(it => it.symbol) : []
+      }));
       if (unifiedGroupOrder.length) syncGroupArraysFromUnifiedList(getOrderedAllGroups());
-      favMap = getFlatFavMap(); saveLocalWatchlist(); renderWatchlistDropdown(); renderGroupSwitcherBar();
+      favMap = getFlatFavMap(); saveLocalWatchlist();
+      renderWatchlistDropdown(); renderGroupSwitcherBar();
       if (watchlistBackdrop?.classList.contains('open')) renderWatchlistManagerModal();
       watchlistInitialized = true;
     } else if (!watchlistInitialized) {
       watchlistInitialized = true;
-      try {
-        const legacySnap = await db.collection('user_settings').doc('watchlist_v2').get();
-        if (legacySnap.exists && legacySnap.data().items) {
-          const extraEntries = Object.entries(legacySnap.data().items).filter(([sym]) => !findWatchlistItem(sym));
-          if (extraEntries.length > 0) {
-            watchlistGroups.push({ id: 'grp_legacy_migrated', name: '我的自選股', items: extraEntries.map(([symbol, label]) => ({ symbol, label })) });
-          }
-        }
-      } catch (e) {}
-      await saveWatchlistGroups();
-    }
-  });
-
-  function updateStatusText() {
-    const tfLabel = TF_NAMES[currentInterval] || currentInterval;
-    if (isDrawMode) {
-      const toolName = drawToolSelect.options[drawToolSelect.selectedIndex]?.text || SHAPE_LABELS[drawToolSelect.value] || drawToolSelect.value;
-      statusBadge.style.color = '#ffeb3b';
-      statusBadge.textContent = pendingPoint ? `🟢 [${tfLabel}] ${toolName}：點目標點` : `🟢 [${tfLabel}] ${toolName}：點起始點`;
-    } else if (selectedTarget) {
-      const item = selectedTarget.kind === 'line' ? cloudLines[selectedTarget.index] : (selectedTarget.kind === 'shape' ? cloudShapes[selectedTarget.index] : null);
-      statusBadge.style.color = '#ffeb3b';
-      statusBadge.textContent = `🎯 [${tfLabel}] 已選取：${describeItem(selectedTarget.kind, item, selectedTarget.subPart, selectedTarget.ratioIdx, selectedTarget.markerKey)}`;
-    } else {
-      statusBadge.style.color = '#4caf50';
-      const total = cloudLines.length + cloudShapes.length;
-      statusBadge.textContent = `☁️ ${currentName} (${currentSymbol}) [${tfLabel}] | ${total}圖`;
-    }
-  }
-
-  function subscribeCloud(sym, intv = currentInterval) {
-    if (unsub) unsub();
-    priceLines.forEach(l => candleSeries.removePriceLine(l)); priceLines = [];
-    cloudLines = []; cloudShapes = []; markerLabelsState = getDefaultMarkerLabels(); undoStack = [];
-    selectedTarget = null; hoveredTarget = null; mobileArmedTarget = null; deleteSelectedBtn.disabled = true;
-    renderDrawings(); renderDrawingsList();
-
-    unsub = getDrawDocRef(sym, intv).onSnapshot(doc => {
-      if (dragState) return;
-      priceLines.forEach(l => candleSeries.removePriceLine(l)); priceLines = [];
-      const normalized = normalizeRawDrawings(doc.exists ? doc.data() : {}, intv);
-      cloudLines = normalized.lines; cloudShapes = normalized.shapes;
-      markerLabelsState = { ...getDefaultMarkerLabels(), ...normalized.markerLabels };
-      syncPointsWithCandles();
-      cloudLines.forEach(item => priceLines.push(createSolidPriceLine(item, false)));
-
-      if (selectedTarget) {
-        if (selectedTarget.kind === 'marker') { if (getMarkerCfg(selectedTarget.markerKey).hidden) selectedTarget = null; }
-        else { const list = selectedTarget.kind === 'line' ? cloudLines : cloudShapes; if (!list[selectedTarget.index]) selectedTarget = null; }
-      }
-      if (mobileArmedTarget) {
-        if (mobileArmedTarget.kind === 'marker') { if (getMarkerCfg(mobileArmedTarget.markerKey).hidden) mobileArmedTarget = null; }
-        else { const list = mobileArmedTarget.kind === 'line' ? cloudLines : cloudShapes; if (!list[mobileArmedTarget.index]) mobileArmedTarget = null; }
-      }
-      deleteSelectedBtn.disabled = !selectedTarget;
-      if (selectedTarget) syncToolbarWithTarget(selectedTarget);
-
-      syncPriceLinesStyle(); renderDrawings(); renderDrawingsList(); updateStatusText();
-    });
-  }
-
-  async function loadData(sym, intv, silent = false) {
-    if (!silent) { statusBadge.style.color = '#ffeb3b'; statusBadge.textContent = `⏳ 搜尋 ${sym}...`; }
-    try {
-      const res = await window.MarketAPI.fetchCandles(sym, intv, silent);
-      if (!silent) {
-        currentSymbol = res.sym;
-        saveLastViewedState(currentSymbol, currentInterval);
-        lastCandles = window.MarketAPI.normalizeCandlesForInterval(res.data, intv, currentSymbol);
-        const customMatch = findWatchlistItem(currentSymbol);
-        const builtinMatch = findBuiltinWatchlistItem(currentSymbol);
-        currentName = customMatch?.item?.label || builtinMatch?.item?.label || await window.MarketAPI.fetchChineseName(currentSymbol, symbolSelect, favMap);
-
-        const curGroupItems = (getAllGroupsIncludingBuiltin().find(g => g.id === activeGroupId)?.items || []);
-        if (!curGroupItems.some(it => normalizeSymbolCode(it.symbol) === normalizeSymbolCode(currentSymbol))) {
-          activeGroupId = customMatch ? customMatch.group.id : (builtinMatch ? builtinMatch.group.id : getFallbackBuiltinGroupId());
-          renderGroupSwitcherBar();
-        }
-        if (symbolSelect.querySelector(`option[value="${currentSymbol}"]`)) symbolSelect.value = currentSymbol;
-        updateFavButtonState();
-        renderAllSeries(lastCandles, true);
-        subscribeCloud(currentSymbol, currentInterval);
-      } else if (res.data.length && lastCandles.length) {
-        lastCandles = window.MarketAPI.normalizeCandlesForInterval([...lastCandles, ...res.data], intv, currentSymbol);
-        renderAllSeries(lastCandles, false);
-      }
-    } catch (err) {
-      if (!silent) { statusBadge.style.color = '#ef5350'; statusBadge.textContent = `❌ ${err.message}`; }
-    }
-  }
-
-  function switchSymbol(s, options = {}) {
-    const clean = s.trim().toUpperCase();
-    if (!clean) return;
-    const { preserveTimeRange = true } = options;
-    if (preserveTimeRange && lastCandles.length) {
-      const snap = captureCurrentTimeRangeSnapshot();
-      if (snap) preservedTimeRange = snap;
-    } else if (!preserveTimeRange) {
-      preservedTimeRange = null;
-    }
-    saveLastViewedState(clean, currentInterval);
-    if (liveTimer) clearInterval(liveTimer);
-    isDrawMode = false; pendingPoint = null; hoverPoint = null;
-    selectedTarget = null; hoveredTarget = null; mobileArmedTarget = null; dragState = null;
-    deleteSelectedBtn.disabled = true; drawBtn.classList.remove('active');
-    loadData(clean, currentInterval, false);
-    liveTimer = setInterval(() => loadData(currentSymbol, currentInterval, true), 15000);
-  }
-
-  window.addEventListener('pagehide', () => saveLastViewedState(currentSymbol, currentInterval));
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') saveLastViewedState(currentSymbol, currentInterval);
-  });
-
-  async function applyColorChange(newColor) {
-    renderDrawings();
-    if (!selectedTarget || selectedTarget.kind === 'marker') return;
-    pushUndoSnapshot();
-    if (selectedTarget.kind === 'line') cloudLines = cloudLines.map((l, i) => i === selectedTarget.index ? { ...l, interval: currentInterval, color: newColor } : l);
-    else cloudShapes = cloudShapes.map((s, i) => i === selectedTarget.index ? { ...s, interval: currentInterval, color: newColor } : s);
-    syncPriceLinesStyle(); renderDrawings(); renderDrawingsList();
-    await persistCurrentDrawingsAndLabels();
-  }
-
-  async function applyLineWidthChange(newWidth) {
-    renderDrawings();
-    if (!selectedTarget || selectedTarget.kind === 'marker') return;
-    pushUndoSnapshot();
-    if (selectedTarget.kind === 'line') cloudLines = cloudLines.map((l, i) => i === selectedTarget.index ? { ...l, interval: currentInterval, lineWidth: newWidth } : l);
-    else cloudShapes = cloudShapes.map((s, i) => i === selectedTarget.index ? { ...s, interval: currentInterval, lineWidth: newWidth } : s);
-    syncPriceLinesStyle(); renderDrawings(); renderDrawingsList();
-    await persistCurrentDrawingsAndLabels();
-  }
-
-  async function applyShapeTypeChange(newType) {
-    renderDrawings();
-    if (!selectedTarget || selectedTarget.kind !== 'shape' || !newType) return;
-    const curShape = cloudShapes[selectedTarget.index];
-    if (!curShape || curShape.type === newType) return;
-    pushUndoSnapshot();
-    const basePt2 = curShape.p2 || { logical: Number(((curShape.p1?.logical ?? 0) + 10).toFixed(3)), time: logicalToTime((curShape.p1?.logical ?? 0) + 10), price: curShape.p1?.price ?? 0 };
-    const nextShape = { ...curShape, interval: currentInterval, type: newType, p2: basePt2 };
-    if (newType === 'box') { nextShape.showMidLine = true; nextShape.showMidPrice = false; }
-    if (newType === 'rect') {
-      const ratios = Array.isArray(nextShape.ratios) && nextShape.ratios.length ? nextShape.ratios : getRatios();
-      nextShape.ratios = ratios; nextShape.p1LabelHidden = true; nextShape.p2LabelHidden = true;
-      nextShape.ratioConfigs = ratios.map((_, idx) => ({ showLine: nextShape.ratioConfigs?.[idx]?.showLine !== false, showLabel: false, labelPos: nextShape.ratioConfigs?.[idx]?.labelPos ? { ...nextShape.ratioConfigs[idx].labelPos } : null }));
-    }
-    if (newType === 'trend' || newType === 'ray') { nextShape.p1LabelHidden = true; nextShape.p2LabelHidden = true; }
-    if (newType === 'measure') { nextShape.p1LabelHidden = true; nextShape.p2LabelHidden = true; nextShape.labelHidden = false; }
-    if (newType === 'textBox' && !nextShape.text) nextShape.text = '註記';
-
-    cloudShapes = cloudShapes.map((s, i) => i === selectedTarget.index ? nextShape : s);
-    renderDrawings(); renderDrawingsList(); updateStatusText();
-    await persistCurrentDrawingsAndLabels();
-  }
-
-  colorSelect.onchange = async () => { customColorInput.value = colorSelect.value; await applyColorChange(colorSelect.value); };
-  customColorInput.onchange = async () => { await applyColorChange(customColorInput.value); };
-  customColorInput.oninput = () => renderDrawings();
-  lineWidthSelect.onchange = async () => { await applyLineWidthChange(getActiveLineWidth()); };
-
-  function buildUpdatedRectWithRatios(shape, ratios) {
-    const oldRatios = Array.isArray(shape.ratios) ? shape.ratios : [];
-    const oldConfigs = Array.isArray(shape.ratioConfigs) ? shape.ratioConfigs : [];
-    return {
-      ...shape, interval: currentInterval, ratios,
-      ratioConfigs: ratios.map((r, idx) => {
-        const matchIdx = oldRatios.findIndex(or => Number(or) === Number(r));
-        const src = matchIdx !== -1 ? oldConfigs[matchIdx] : oldConfigs[idx];
-        return { showLine: src?.showLine !== false, showLabel: Boolean(src?.showLabel), labelPos: src?.labelPos ? { ...src.labelPos } : null };
-      })
-    };
-  }
-
-  async function applyNewRatiosToRects() {
-    const ratios = getRatios();
-    renderDrawings();
-    if (!cloudShapes.some(s => s.type === 'rect')) return;
-    pushUndoSnapshot();
-    if (selectedTarget?.kind === 'shape' && cloudShapes[selectedTarget.index]?.type === 'rect') {
-      cloudShapes = cloudShapes.map((s, i) => i === selectedTarget.index ? buildUpdatedRectWithRatios(s, ratios) : s);
-    } else {
-      cloudShapes = cloudShapes.map(s => s.type === 'rect' ? buildUpdatedRectWithRatios(s, ratios) : s);
-    }
-    await persistCurrentDrawingsAndLabels();
-  }
-  rectRatiosInput.onchange = applyNewRatiosToRects;
-  rectRatiosInput.onkeydown = e => { if (e.key === 'Enter') applyNewRatiosToRects(); };
-
-  drawBtn.onclick = () => {
-    isDrawMode = !isDrawMode; pendingPoint = null; hoverPoint = null; mobileArmedTarget = null;
-    if (isDrawMode) setSelectedTarget(null);
-    drawBtn.classList.toggle('active', isDrawMode);
-    renderDrawings(); updateStatusText();
-  };
-
-  drawToolSelect.onchange = async () => {
-    if (!isDrawMode && selectedTarget?.kind === 'shape') { await applyShapeTypeChange(drawToolSelect.value); return; }
-    pendingPoint = null; hoverPoint = null; renderDrawings(); updateStatusText();
-  };
-
-  deleteSelectedBtn.onclick = async () => { if (selectedTarget) await deleteTarget(selectedTarget); };
-  manageListBtn.onclick = () => { drawingsPanel.classList.toggle('open'); renderDrawingsList(); };
-  closePanelBtn.onclick = () => drawingsPanel.classList.remove('open');
-
-  clearBtn.onclick = () => {
-    pushUndoSnapshot(); pendingPoint = null; hoverPoint = null;
-    selectedTarget = null; hoveredTarget = null; mobileArmedTarget = null; deleteSelectedBtn.disabled = true;
-    getDrawDocRef(currentSymbol, currentInterval).set({ interval: currentInterval, lines: [], shapes: [], markerLabels: markerLabelsState });
-  };
-
-  window.addEventListener('keydown', async e => {
-    if (textModalBackdrop.classList.contains('open') || watchlistBackdrop?.classList.contains('open')) return;
-    if (document.activeElement && ['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); await undoLastAction(); return; }
-    if (e.altKey && e.key === 'ArrowRight') { e.preventDefault(); cycleTimeframe(1); return; }
-    if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); cycleTimeframe(-1); return; }
-    if (e.altKey && e.key === 'ArrowDown') { e.preventDefault(); cycleWatchlistSymbol(1); return; }
-    if (e.altKey && e.key === 'ArrowUp') { e.preventDefault(); cycleWatchlistSymbol(-1); return; }
-    if (e.key === 'ArrowLeft') { e.preventDefault(); moveCrosshairToBarClose((keyboardBarIndex >= 0 ? keyboardBarIndex : lastCandles.length - 1) - 1); }
-    else if (e.key === 'ArrowRight') { e.preventDefault(); moveCrosshairToBarClose((keyboardBarIndex >= 0 ? keyboardBarIndex : lastCandles.length - 1) + 1); }
-    else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedTarget) { e.preventDefault(); await deleteTarget(selectedTarget); }
-    else if (e.key === 'Escape') { isDrawMode = false; pendingPoint = null; hoverPoint = null; mobileArmedTarget = null; drawBtn.classList.remove('active'); setSelectedTarget(null); }
-  });
-
-  chartContainer.addEventListener('contextmenu', async e => {
-    const rect = chartContainer.getBoundingClientRect();
-    const hitInfo = hitTestWithDragMode(e.clientX - rect.left, e.clientY - rect.top);
-    if (hitInfo) { e.preventDefault(); await deleteTarget(hitInfo.target); }
-  });
-
-  chart.subscribeClick(async p => {
-    if (suppressNextClick || !p.point) return;
-
-    if (!isDrawMode) {
-      const hitInfo = hitTestWithDragMode(p.point.x, p.point.y);
-      if (!hitInfo) { if (isMobile()) mobileArmedTarget = null; setSelectedTarget(null); return; }
-      if (isMobile() && !isTargetUnlockedForMobile(hitInfo.target)) return;
-      setSelectedTarget(hitInfo.target);
-      return;
-    }
-
-    const tool = drawToolSelect.value, color = getActiveColor(), lineWidth = getActiveLineWidth();
-    const docRef = getDrawDocRef(currentSymbol, currentInterval);
-    const snapped = resolveSnappedPoint(p.point, p.time);
-
-    if (tool === 'hline') {
-      const price = snapped ? snapped.price : candleSeries.coordinateToPrice(p.point.y);
-      if (price !== null && price !== undefined) {
-        pushUndoSnapshot();
-        await docRef.set({
-          interval: currentInterval,
-          lines: firebase.firestore.FieldValue.arrayUnion({ interval: currentInterval, price: Number(Number(price).toFixed(2)), color, lineWidth })
-        }, { merge: true });
-        updateStatusText();
-      }
-      return;
-    }
-
-    const pt = snapped ? { logical: snapped.logical, time: snapped.time, price: snapped.price } : pixelToPoint(p.point.x, p.point.y);
-    if (!pt) return;
-
-    if (tool === 'vline') {
-      pushUndoSnapshot();
-      await docRef.set({
-        interval: currentInterval,
-        shapes: firebase.firestore.FieldValue.arrayUnion({ id: Date.now(), interval: currentInterval, type: 'vline', p1: pt, color, lineWidth })
-      }, { merge: true });
-      updateStatusText();
-      return;
-    }
-
-    if (!pendingPoint) {
-      pendingPoint = pt; hoverPoint = pt; renderDrawings(); updateStatusText();
-    } else {
-      const p1 = pendingPoint, p2 = pt; pendingPoint = null; hoverPoint = null; renderDrawings();
-      if (tool === 'textBox') { openCreateNoteModal(p1, p2); return; }
-      pushUndoSnapshot();
-      const newShape = { id: Date.now(), interval: currentInterval, type: tool, p1, p2, color, lineWidth };
-      if (tool === 'rect') {
-        const ratios = getRatios();
-        newShape.ratios = ratios; newShape.p1LabelHidden = true; newShape.p2LabelHidden = true;
-        newShape.ratioConfigs = ratios.map(() => ({ showLine: true, showLabel: false, labelPos: null }));
-      } else if (tool === 'box') {
-        newShape.showMidLine = true; newShape.showMidPrice = false;
-      } else if (tool === 'trend' || tool === 'ray') {
-        newShape.p1LabelHidden = true; newShape.p2LabelHidden = true;
-      } else if (tool === 'measure') {
-        newShape.p1LabelHidden = true; newShape.p2LabelHidden = true; newShape.labelHidden = false;
-      }
-      await docRef.set({ interval: currentInterval, shapes: firebase.firestore.FieldValue.arrayUnion(newShape) }, { merge: true });
-      updateStatusText();
-    }
-  });
-
-  if (favBtn) {
-    favBtn.onclick = async () => {
-      const targetSym = normalizeSymbolCode(currentSymbol);
-      if (!targetSym) return;
-      const existing = findWatchlistItem(targetSym);
-      if (existing) {
-        existing.group.items.splice(existing.iIdx, 1);
-        if (pendingInsertAfterIndex !== null && wlTargetGroupSelect?.value === existing.group.id) {
-          if (pendingInsertAfterIndex === existing.iIdx) pendingInsertAfterIndex = null;
-          else if (pendingInsertAfterIndex > existing.iIdx) pendingInsertAfterIndex -= 1;
-        }
-        await saveWatchlistGroups();
-        statusBadge.style.color = '#90caf9'; statusBadge.textContent = `☆ 已從「${existing.group.name}」移除 ${currentName}`;
+      const legacyDoc = await db.collection('user_settings').doc('favorites').get();
+      const legacyList = legacyDoc.exists && Array.isArray(legacyDoc.data().list) ? legacyDoc.data().list : [];
+      if (legacyList.length > 0) {
+        watchlistGroups = [{ id: 'grp_default', name: '我的自選', items: legacyList.map(it => ({ symbol: normalizeSymbolCode(it.symbol), label: it.label || it.symbol })) }];
       } else {
-        if (!watchlistGroups.length) watchlistGroups.push({ id: 'grp_default', name: '我的自選股', items: [] });
-        const targetGrp = watchlistGroups.find(g => g.id === wlTargetGroupSelect?.value) || watchlistGroups[0];
-        const labelToSave = (currentName && currentName !== targetSym) ? currentName : targetSym;
-        if (pendingInsertAfterIndex !== null && wlTargetGroupSelect?.value === targetGrp.id && pendingInsertAfterIndex >= 0 && pendingInsertAfterIndex < targetGrp.items.length) {
-          targetGrp.items.splice(pendingInsertAfterIndex + 1, 0, { symbol: targetSym, label: labelToSave });
-          pendingInsertAfterIndex = null;
-        } else {
-          targetGrp.items.push({ symbol: targetSym, label: labelToSave });
-        }
-        activeGroupId = targetGrp.id;
-        await saveWatchlistGroups();
-        statusBadge.style.color = '#ffeb3b'; statusBadge.textContent = `★ 已加入「${targetGrp.name}」：${labelToSave}`;
+        try { const cached = JSON.parse(localStorage.getItem(WL_LOCAL_KEY) || 'null'); watchlistGroups = (Array.isArray(cached) && cached.length) ? cached : cloneDefaultWatchlist(); } catch (e) { watchlistGroups = cloneDefaultWatchlist(); }
       }
-    };
-  }
+      favMap = getFlatFavMap(); saveLocalWatchlist();
+      renderWatchlistDropdown(); renderGroupSwitcherBar();
+      if (watchlistBackdrop?.classList.contains('open')) renderWatchlistManagerModal();
+      await db.collection('user_settings').doc('watchlist_groups_v1').set({ groups: watchlistGroups, updatedAt: Date.now() }, { merge: true });
+    }
+  }, err => console.warn('自選分類監聽失敗:', err));
 
-  if (manageFavBtn) {
-    manageFavBtn.onclick = () => {
-      renderWatchlistManagerModal();
-      watchlistBackdrop.classList.add('open');
-      setTimeout(() => wlAddSymInput?.focus(), 30);
-    };
-  }
-  if (closeWlBtn) closeWlBtn.onclick = () => watchlistBackdrop.classList.remove('open');
-  if (watchlistBackdrop) watchlistBackdrop.onclick = e => { if (e.target === watchlistBackdrop) watchlistBackdrop.classList.remove('open'); };
+  favBtn.onclick = async () => {
+    const cleanSym = normalizeSymbolCode(currentSymbol);
+    const existing = findWatchlistItem(cleanSym);
+    if (existing) {
+      existing.group.items.splice(existing.iIdx, 1);
+      await saveWatchlistGroups();
+      statusBadge.style.color = '#ffeb3b'; statusBadge.textContent = `已從「${existing.group.name}」移除 ${currentName}`;
+    } else {
+      const targetGrp = watchlistGroups.find(g => g.id === activeGroupId) || watchlistGroups[0] || { id: 'grp_default', name: '我的自選', items: [] };
+      if (!watchlistGroups.includes(targetGrp)) watchlistGroups.push(targetGrp);
+      targetGrp.items.push({ symbol: cleanSym, label: currentName || cleanSym });
+      await saveWatchlistGroups();
+      statusBadge.style.color = '#ffeb3b'; statusBadge.textContent = `已加入「${targetGrp.name}」：${currentName}`;
+    }
+  };
+
+  manageFavBtn.onclick = () => {
+    ensureActiveGroupValid();
+    if (wlTargetGroupSelect && watchlistGroups.some(g => g.id === activeGroupId)) wlTargetGroupSelect.value = activeGroupId;
+    pendingInsertAfterIndex = null;
+    renderWatchlistManagerModal();
+    if (wlAddSymInput) wlAddSymInput.value = '';
+    if (wlAddNameInput) wlAddNameInput.value = '';
+    if (wlLookupHint) wlLookupHint.textContent = '';
+    watchlistBackdrop.classList.add('open');
+  };
+
+  closeWlBtn.onclick = () => { pendingInsertAfterIndex = null; watchlistBackdrop.classList.remove('open'); };
+  watchlistBackdrop.onclick = e => { if (e.target === watchlistBackdrop) { pendingInsertAfterIndex = null; watchlistBackdrop.classList.remove('open'); } };
+
+  wlAddGroupBtn.onclick = async () => {
+    const name = wlNewGroupInput.value.trim();
+    if (!name) return;
+    const newGrp = { id: 'grp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5), name, items: [] };
+    watchlistGroups.push(newGrp);
+    unifiedGroupOrder = [...getOrderedAllGroups().map(g => g.id), newGrp.id];
+    saveLocalUnifiedOrder();
+    wlNewGroupInput.value = '';
+    if (wlTargetGroupSelect) { renderWatchlistManagerModal(); wlTargetGroupSelect.value = newGrp.id; pendingInsertAfterIndex = null; syncInsertControls(); }
+    await saveWatchlistGroups();
+  };
+  wlNewGroupInput.addEventListener('keydown', e => { if (e.key === 'Enter') wlAddGroupBtn.click(); });
 
   if (wlTargetGroupSelect) {
     wlTargetGroupSelect.onchange = () => {
-      pendingInsertAfterIndex = null; syncInsertControls(); renderWatchlistManagerModal();
-      if (wlLookupHint) wlLookupHint.textContent = '';
+      pendingInsertAfterIndex = null;
+      syncInsertControls();
+      renderWatchlistManagerModal();
+      if (wlLookupHint && wlAddSymInput?.value.trim()) autoPreviewSymbolName(false);
     };
   }
   if (wlInsertAfterSelect) {
     wlInsertAfterSelect.onchange = () => {
       pendingInsertAfterIndex = wlInsertAfterSelect.value === '' ? null : Number(wlInsertAfterSelect.value);
-      syncInsertControls(); renderWatchlistManagerModal();
+      syncInsertControls();
+      renderWatchlistManagerModal();
     };
   }
   if (wlCancelInsertBtn) {
     wlCancelInsertBtn.onclick = () => {
-      pendingInsertAfterIndex = null; syncInsertControls(); renderWatchlistManagerModal();
-      if (wlLookupHint) wlLookupHint.textContent = '已取消插入位置，將加在群組最後面';
+      pendingInsertAfterIndex = null;
+      syncInsertControls();
+      renderWatchlistManagerModal();
+      if (wlLookupHint) wlLookupHint.textContent = '已取消指定插入位置，將改為加在群組最後面';
     };
   }
 
-  if (wlAddGroupBtn) {
-    wlAddGroupBtn.onclick = async () => {
-      const gName = (wlNewGroupInput?.value || '').trim();
-      if (!gName) return;
-      const newGrp = { id: `grp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, name: gName, items: [] };
-      watchlistGroups.push(newGrp);
-      if (!unifiedGroupOrder.length) {
-        unifiedGroupOrder = getOrderedAllGroups().map(g => g.id);
-        if (!unifiedGroupOrder.includes(newGrp.id)) unifiedGroupOrder.push(newGrp.id);
-      } else {
-        unifiedGroupOrder.push(newGrp.id);
-      }
-      saveLocalUnifiedOrder();
-      if (wlNewGroupInput) wlNewGroupInput.value = '';
-      if (wlTargetGroupSelect) wlTargetGroupSelect.value = newGrp.id;
-      pendingInsertAfterIndex = null; activeGroupId = newGrp.id;
-      await saveWatchlistGroups();
-    };
-  }
-  if (wlNewGroupInput) {
-    wlNewGroupInput.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); wlAddGroupBtn?.click(); } };
-  }
-
-  let lookupDebounceTimer = null;
-  if (wlLookupNameBtn) wlLookupNameBtn.onclick = async () => { await autoPreviewSymbolName(true); };
+  let lookupTimer = null;
   if (wlAddSymInput) {
-    wlAddSymInput.oninput = () => {
+    wlAddSymInput.addEventListener('input', () => {
       if (wlAddNameInput) wlAddNameInput.value = '';
-      if (lookupDebounceTimer) clearTimeout(lookupDebounceTimer);
-      const raw = wlAddSymInput.value.trim();
-      if (!raw) { if (wlLookupHint) wlLookupHint.textContent = ''; return; }
-      lookupDebounceTimer = setTimeout(() => { autoPreviewSymbolName(false); }, 350);
-    };
-    wlAddSymInput.onkeydown = async e => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        if (lookupDebounceTimer) clearTimeout(lookupDebounceTimer);
-        if (!wlAddNameInput?.value.trim()) await autoPreviewSymbolName(false);
-        wlAddItemBtn?.click();
-      }
+      clearTimeout(lookupTimer);
+      lookupTimer = setTimeout(() => autoPreviewSymbolName(false), 350);
+    });
+    wlAddSymInput.addEventListener('change', () => { clearTimeout(lookupTimer); autoPreviewSymbolName(false); });
+  }
+  if (wlLookupNameBtn) {
+    wlLookupNameBtn.onclick = async () => {
+      clearTimeout(lookupTimer);
+      const res = await autoPreviewSymbolName(true);
+      if (res.symbol && wlAddSymInput) wlAddSymInput.value = res.symbol;
+      if (wlAddNameInput && !wlAddNameInput.value.trim()) wlAddNameInput.focus();
     };
   }
 
-  if (wlAddItemBtn) {
-    wlAddItemBtn.onclick = async () => {
-      const rawSym = (wlAddSymInput?.value || '').trim();
-      if (!rawSym) return;
-      if (lookupDebounceTimer) clearTimeout(lookupDebounceTimer);
+  wlAddItemBtn.onclick = async () => {
+    const rawSym = wlAddSymInput.value.trim();
+    if (!rawSym) return;
+    const grp = watchlistGroups.find(g => g.id === wlTargetGroupSelect.value) || watchlistGroups[0];
+    if (!grp) return;
 
-      let sym = normalizeSymbolCode(rawSym);
-      let label = (wlAddNameInput?.value || '').trim();
-      if (!label) {
-        const meta = await autoPreviewSymbolName(false);
-        if (meta.symbol) sym = meta.symbol;
-        label = meta.name || sym;
-      } else if (/^[0-9]{4,6}[A-Z]?$/i.test(rawSym)) {
-        const resolved = await window.MarketAPI.resolveTaiwanExchangeSymbol(rawSym);
-        if (resolved) sym = resolved;
+    let sym = normalizeSymbolCode(rawSym);
+    let label = wlAddNameInput.value.trim();
+    if (!label || /^[0-9]{4,6}$/.test(rawSym.trim().toUpperCase())) {
+      const meta = await window.MarketAPI.lookupSymbolNameWithMeta(rawSym, symbolSelect, favMap);
+      if (meta.symbol) sym = meta.symbol;
+      if (!label) label = meta.name || sym;
+    }
+
+    let insertAt = grp.items.length;
+    if (pendingInsertAfterIndex !== null && pendingInsertAfterIndex >= 0 && pendingInsertAfterIndex < grp.items.length) {
+      insertAt = pendingInsertAfterIndex + 1;
+    } else if (wlInsertAfterSelect && wlInsertAfterSelect.value !== '') {
+      const selIdx = Number(wlInsertAfterSelect.value);
+      if (!Number.isNaN(selIdx) && selIdx >= 0 && selIdx < grp.items.length) insertAt = selIdx + 1;
+    }
+
+    const existingIdx = grp.items.findIndex(it => normalizeSymbolCode(it.symbol) === sym);
+    if (existingIdx !== -1) {
+      const existingItem = grp.items[existingIdx];
+      const updatedItem = { symbol: sym, label: label || existingItem.label || sym };
+      grp.items.splice(existingIdx, 1);
+      const adjustedInsertAt = existingIdx < insertAt ? Math.max(0, insertAt - 1) : insertAt;
+      grp.items.splice(adjustedInsertAt, 0, updatedItem);
+      if (wlLookupHint) wlLookupHint.textContent = `ℹ️ ${sym} 已在「${grp.name}」，已更新名稱並移至第 ${adjustedInsertAt + 1} 順位`;
+    } else {
+      grp.items.splice(insertAt, 0, { symbol: sym, label: label || sym });
+      if (wlLookupHint) wlLookupHint.textContent = `✅ 已將 ${label || sym} (${sym}) 加入「${grp.name}」第 ${insertAt + 1} 順位`;
+    }
+
+    wlAddSymInput.value = ''; wlAddNameInput.value = ''; pendingInsertAfterIndex = null;
+    await saveWatchlistGroups();
+  };
+  wlAddNameInput.addEventListener('keydown', e => { if (e.key === 'Enter') wlAddItemBtn.click(); });
+
+  function updateStatusText() {
+    if (isDrawMode) {
+      const toolName = SHAPE_LABELS[drawToolSelect.value] || drawToolSelect.value;
+      statusBadge.style.color = '#ffeb3b';
+      statusBadge.textContent = pendingPoint ? `✏️ 繪圖中 [${toolName}]：請點選第 2 個位置（Esc 取消）` : `✏️ 繪圖模式 [${toolName}]：請在主圖點選第 1 個位置`;
+      return;
+    }
+    if (selectedTarget) {
+      statusBadge.style.color = '#ffeb3b';
+      if (selectedTarget.kind === 'marker') {
+        const isHid = getMarkerCfg(selectedTarget.markerKey).hidden;
+        statusBadge.textContent = `🏷️ 已選取：${MARKER_LABELS[selectedTarget.markerKey] || '價格標籤'}（${isHid ? '已隱藏·可拖曳或點呼叫數值' : '可拖曳調整位置 · Delete 隱藏 · 雙擊K棒呼叫'}）`;
+        return;
       }
+      if (selectedTarget.kind === 'line') {
+        const l = cloudLines[selectedTarget.index];
+        statusBadge.textContent = `🎯 已選取：${describeItem('line', l)}（可拖曳或改上方粗細/顏色 · Delete 刪除）`;
+        return;
+      }
+      if (selectedTarget.kind === 'shape') {
+        const s = cloudShapes[selectedTarget.index];
+        if (!s) return;
+        const desc = describeItem('shape', s, selectedTarget.subPart, selectedTarget.ratioIdx);
+        statusBadge.textContent = `🎯 已選取：${desc}（${s.type === 'textBox' ? '雙擊編輯 · ' : ''}可拖曳/改粗細顏色 · Delete 刪除 · 雙擊K棒呼叫數值）`;
+        return;
+      }
+    }
+    statusBadge.style.color = '#a5d6a7';
+    const tfLabel = TF_NAMES[currentInterval] || currentInterval;
+    statusBadge.textContent = isMobile()
+      ? `✅ ${currentName} (${currentSymbol}) [${tfLabel}] · 雙擊標記可呼叫`
+      : `✅ ${currentName} (${currentSymbol}) [${tfLabel}] · 雙擊K棒呼叫數值`;
+  }
 
-      const grpId = wlTargetGroupSelect?.value || watchlistGroups[0]?.id;
-      const grp = watchlistGroups.find(g => g.id === grpId) || watchlistGroups[0];
-      if (!grp) return;
+  function setDrawMode(enabled) {
+    isDrawMode = enabled; pendingPoint = null; hoverPoint = null;
+    drawBtn.classList.toggle('active', isDrawMode);
+    drawBtn.textContent = isDrawMode ? '✏️ 繪圖中' : '✏️ 畫線';
+    drawCanvas.style.pointerEvents = isDrawMode ? 'auto' : 'none';
+    drawCanvas.style.cursor = isDrawMode ? 'crosshair' : 'default';
+    [chart, volChart, subChart].forEach(c => c.applyOptions({ handleScroll: !isDrawMode, handleScale: !isDrawMode }));
+    updateStatusText(); renderDrawings();
+  }
 
-      const existingInGrpIdx = (grp.items || []).findIndex(it => normalizeSymbolCode(it.symbol) === sym);
-      if (existingInGrpIdx !== -1) {
-        grp.items[existingInGrpIdx].label = label;
-        const movingItem = grp.items[existingInGrpIdx];
-        if (pendingInsertAfterIndex !== null && pendingInsertAfterIndex >= 0 && pendingInsertAfterIndex < grp.items.length) {
-          grp.items.splice(existingInGrpIdx, 1);
-          const adjustedIdx = existingInGrpIdx < pendingInsertAfterIndex ? pendingInsertAfterIndex : pendingInsertAfterIndex + 1;
-          grp.items.splice(Math.min(grp.items.length, adjustedIdx), 0, movingItem);
-          pendingInsertAfterIndex = null;
+  drawBtn.onclick = () => setDrawMode(!isDrawMode);
+  deleteSelectedBtn.onclick = async () => { if (selectedTarget) await deleteTarget(selectedTarget); };
+  manageListBtn.onclick = () => { renderDrawingsList(); drawingsPanel.classList.add('open'); };
+  closePanelBtn.onclick = () => drawingsPanel.classList.remove('open');
+
+  colorSelect.onchange = () => { customColorInput.value = colorSelect.value; colorSelect.dispatchEvent(new Event('input')); };
+  [colorSelect, customColorInput].forEach(el => el.addEventListener('input', async () => {
+    const newColor = getActiveColor();
+    if (!selectedTarget) return;
+    pushUndoSnapshot();
+    if (selectedTarget.kind === 'line' && cloudLines[selectedTarget.index]) {
+      cloudLines[selectedTarget.index].color = newColor; syncPriceLinesStyle(); renderDrawingsList();
+      await persistCurrentDrawingsAndLabels();
+    } else if (selectedTarget.kind === 'shape' && cloudShapes[selectedTarget.index]) {
+      cloudShapes[selectedTarget.index] = { ...cloudShapes[selectedTarget.index], interval: currentInterval, color: newColor };
+      renderDrawings(); renderDrawingsList();
+      await persistCurrentDrawingsAndLabels();
+    }
+  }));
+
+  lineWidthSelect.onchange = async () => {
+    const nextW = getActiveLineWidth();
+    if (!selectedTarget) return;
+    pushUndoSnapshot();
+    if (selectedTarget.kind === 'line' && cloudLines[selectedTarget.index]) {
+      cloudLines[selectedTarget.index].lineWidth = nextW; syncPriceLinesStyle(); renderDrawingsList(); updateStatusText();
+      await persistCurrentDrawingsAndLabels();
+    } else if (selectedTarget.kind === 'shape' && cloudShapes[selectedTarget.index]) {
+      cloudShapes[selectedTarget.index] = { ...cloudShapes[selectedTarget.index], interval: currentInterval, lineWidth: nextW };
+      renderDrawings(); renderDrawingsList(); updateStatusText();
+      await persistCurrentDrawingsAndLabels();
+    }
+  };
+
+  rectRatiosInput.onchange = async () => {
+    if (selectedTarget?.kind === 'shape' && cloudShapes[selectedTarget.index]?.type === 'rect') {
+      pushUndoSnapshot();
+      const nextRatios = getRatios();
+      const copy = { ...cloudShapes[selectedTarget.index], interval: currentInterval, ratios: nextRatios };
+      ensureRectRatioConfigs(copy);
+      cloudShapes[selectedTarget.index] = copy;
+      renderDrawings(); renderDrawingsList();
+      await persistCurrentDrawingsAndLabels();
+    }
+  };
+
+  drawCanvas.addEventListener('mousemove', e => {
+    if (!isDrawMode || !pendingPoint) return;
+    const rect = drawCanvas.getBoundingClientRect();
+    const snapped = resolveSnappedPoint({ x: e.clientX - rect.left, y: e.clientY - rect.top }, null);
+    if (snapped) { hoverPoint = { logical: snapped.logical, time: snapped.time, price: snapped.price }; renderDrawings(); }
+  });
+
+  drawCanvas.addEventListener('click', async e => {
+    if (!isDrawMode) return;
+    const rect = drawCanvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+    const pt = resolveSnappedPoint({ x: mx, y: my }, null);
+    if (!pt) return;
+    const tool = drawToolSelect.value, color = getActiveColor(), lineWidth = getActiveLineWidth(), docRef = getDrawDocRef(currentSymbol, currentInterval);
+
+    if (tool === 'hline') {
+      pushUndoSnapshot();
+      await docRef.set({ interval: currentInterval, lines: firebase.firestore.FieldValue.arrayUnion({ price: pt.price, color, lineWidth, interval: currentInterval }) }, { merge: true });
+      setDrawMode(false); return;
+    }
+    if (tool === 'vline') {
+      pushUndoSnapshot();
+      await docRef.set({ interval: currentInterval, shapes: firebase.firestore.FieldValue.arrayUnion({ id: Date.now(), interval: currentInterval, type: 'vline', p1: { logical: pt.logical, time: pt.time, price: pt.price }, color, lineWidth }) }, { merge: true });
+      setDrawMode(false); return;
+    }
+    if (!pendingPoint) { pendingPoint = { logical: pt.logical, time: pt.time, price: pt.price }; hoverPoint = { ...pendingPoint }; updateStatusText(); renderDrawings(); }
+    else {
+      const p1 = pendingPoint, p2 = { logical: pt.logical, time: pt.time, price: pt.price };
+      setDrawMode(false);
+      if (tool === 'textBox') { openCreateNoteModal(p1, p2); return; }
+      pushUndoSnapshot();
+      const shapeObj = { id: Date.now(), interval: currentInterval, type: tool, p1, p2, color, lineWidth, p1LabelHidden: true, p2LabelHidden: true, labelHidden: false };
+      if (tool === 'rect') {
+        const ratios = getRatios(); shapeObj.ratios = ratios;
+        shapeObj.ratioConfigs = ratios.map(() => ({ showLine: true, showLabel: false, labelPos: null }));
+      }
+      if (tool === 'box') { shapeObj.showMidLine = true; shapeObj.showMidPrice = false; }
+      await docRef.set({ interval: currentInterval, shapes: firebase.firestore.FieldValue.arrayUnion(shapeObj) }, { merge: true });
+      updateStatusText();
+    }
+  });
+
+  chartContainer.addEventListener('click', e => {
+    if (suppressNextClick) { suppressNextClick = false; return; }
+    if (isDrawMode) return;
+    if (e.target && e.target.closest('#main-zoom-controls, #drawings-panel')) return;
+    const rect = chartContainer.getBoundingClientRect();
+    const hitInfo = hitTestWithDragMode(e.clientX - rect.left, e.clientY - rect.top);
+    if (!hitInfo) {
+      if (isMobile() && mobileArmedTarget) { mobileArmedTarget = null; mobileLastArmTap = { time: 0, key: '' }; }
+      if (selectedTarget) setSelectedTarget(null);
+      return;
+    }
+    const hit = hitInfo.target;
+    if (hit.kind === 'shape' && hit.subPart === 'midLine') {
+      const s = cloudShapes[hit.index];
+      if (s && s.type === 'box') {
+        const geo = getBoxMidGeometry(s);
+        if (geo && !hasBoxMidPrice(s)) { restoreShapePartValue(hit.index, 'midPrice'); return; }
+        if (geo && geo.midPrice != null) {
+          pushUndoSnapshot();
+          const docRef = getDrawDocRef(currentSymbol, currentInterval);
+          docRef.set({ interval: currentInterval, lines: firebase.firestore.FieldValue.arrayUnion({ price: geo.midPrice, color: getBoxMidLineColor(s), lineWidth: s.lineWidth || 2, interval: currentInterval }) }, { merge: true });
+          statusBadge.style.color = '#ffeb3b'; statusBadge.textContent = `📌 已將 1/2 價格 ${geo.midPrice} 轉存為水平切線`;
         }
-      } else {
-        const newEntry = { symbol: sym, label };
-        if (pendingInsertAfterIndex !== null && pendingInsertAfterIndex >= 0 && pendingInsertAfterIndex < grp.items.length) {
-          grp.items.splice(pendingInsertAfterIndex + 1, 0, newEntry);
-          pendingInsertAfterIndex = null;
-        } else {
-          grp.items.push(newEntry);
+      }
+      setSelectedTarget(hit); return;
+    }
+    if (hit.kind === 'shape' && hit.subPart === 'ratioLine') {
+      const s = cloudShapes[hit.index];
+      if (s && s.type === 'rect' && hit.ratioIdx != null) {
+        const items = getRectRatioItems(s), rItem = items.find(x => x.ratioIdx === hit.ratioIdx);
+        if (rItem && !rItem.showLabel) { restoreShapePartValue(hit.index, 'ratioLabel', hit.ratioIdx); return; }
+        if (rItem && rItem.targetPrice != null) {
+          pushUndoSnapshot();
+          const docRef = getDrawDocRef(currentSymbol, currentInterval);
+          docRef.set({ interval: currentInterval, lines: firebase.firestore.FieldValue.arrayUnion({ price: rItem.targetPrice, color: rItem.color, lineWidth: s.lineWidth || 2, interval: currentInterval }) }, { merge: true });
+          statusBadge.style.color = '#ffeb3b'; statusBadge.textContent = `📌 已將 ${rItem.ratio}x 價格 ${rItem.targetPrice} 轉存為水平切線`;
         }
       }
+      setSelectedTarget(hit); return;
+    }
+    setSelectedTarget(hit);
+  });
 
-      if (wlAddSymInput) wlAddSymInput.value = '';
-      if (wlAddNameInput) wlAddNameInput.value = '';
-      if (wlLookupHint) wlLookupHint.textContent = `✅ 已加入「${grp.name}」：${label} (${sym})`;
-      activeGroupId = grp.id;
-      await saveWatchlistGroups();
-    };
-  }
-  if (wlAddNameInput) {
-    wlAddNameInput.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); wlAddItemBtn?.click(); } };
+  document.addEventListener('keydown', async e => {
+    const tag = document.activeElement?.tagName;
+    const isTyping = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+    if (e.altKey && !e.ctrlKey && !e.metaKey) {
+      if (e.key === 'ArrowLeft' || e.code === 'ArrowLeft') { e.preventDefault(); e.stopPropagation(); cycleTimeframe(-1); return; }
+      if (e.key === 'ArrowRight' || e.code === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); cycleTimeframe(1); return; }
+      if (e.key === 'ArrowUp' || e.code === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); cycleWatchlistSymbol(-1); return; }
+      if (e.key === 'ArrowDown' || e.code === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); cycleWatchlistSymbol(1); return; }
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !isTyping) { e.preventDefault(); await undoLastAction(); return; }
+    if (e.key === 'Escape') {
+      if (textModalBackdrop.classList.contains('open')) { closeNoteModal(); return; }
+      if (watchlistBackdrop.classList.contains('open')) { pendingInsertAfterIndex = null; watchlistBackdrop.classList.remove('open'); return; }
+      if (isDrawMode) setDrawMode(false);
+      else if (selectedTarget) setSelectedTarget(null);
+      return;
+    }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && !isTyping && selectedTarget) { e.preventDefault(); await deleteTarget(selectedTarget); return; }
+    if (!isTyping && !e.altKey && !e.ctrlKey && !e.metaKey && lastCandles.length) {
+      if (e.key === 'ArrowLeft') { e.preventDefault(); const startIdx = keyboardBarIndex >= 0 ? keyboardBarIndex : lastCandles.length - 1; moveCrosshairToBarClose(startIdx - 1); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); const startIdx = keyboardBarIndex >= 0 ? keyboardBarIndex : lastCandles.length - 1; moveCrosshairToBarClose(startIdx + 1); }
+    }
+  });
+
+  clearBtn.onclick = async () => {
+    if (!confirm(`確定要清除「${currentName} (${currentSymbol}) [${TF_NAMES[currentInterval] || currentInterval}]」此週期所有的雲端線條、圖形與價格標籤嗎？`)) return;
+    pushUndoSnapshot();
+    await getDrawDocRef(currentSymbol, currentInterval).set({ interval: currentInterval, lines: [], shapes: [], markerLabels: getDefaultMarkerLabels() });
+    selectedTarget = null; hoveredTarget = null; mobileArmedTarget = null; deleteSelectedBtn.disabled = true;
+    renderDrawingsList(); updateStatusText();
+  };
+
+  function bindCloudDrawings(sym, intv) {
+    if (unsub) { unsub(); unsub = null; }
+    selectedTarget = null; hoveredTarget = null; mobileArmedTarget = null; deleteSelectedBtn.disabled = true;
+    priceLines.forEach(l => candleSeries.removePriceLine(l)); priceLines = [];
+    cloudLines = []; cloudShapes = []; markerLabelsState = getDefaultMarkerLabels();
+    renderDrawings(); renderDrawingsList(); updateStatusText();
+
+    unsub = getDrawDocRef(sym, intv).onSnapshot(async doc => {
+      if (sym !== currentSymbol || intv !== currentInterval) return;
+      let data = doc.exists ? doc.data() : null;
+      if (!data && intv !== '1d') {
+        const legacyDoc = await getDrawDocRef(sym, '1d').get();
+        if (legacyDoc.exists && !legacyDoc.data()?.interval) data = legacyDoc.data();
+      }
+      const norm = normalizeRawDrawings(data, intv);
+      cloudLines = norm.lines; cloudShapes = norm.shapes;
+      markerLabelsState = { ...getDefaultMarkerLabels(), ...(norm.markerLabels || {}) };
+      syncPointsWithCandles();
+
+      if (selectedTarget?.kind === 'line' && !cloudLines[selectedTarget.index]) { selectedTarget = null; deleteSelectedBtn.disabled = true; }
+      else if (selectedTarget?.kind === 'shape' && !cloudShapes[selectedTarget.index]) { selectedTarget = null; deleteSelectedBtn.disabled = true; }
+      if (hoveredTarget?.kind === 'line' && !cloudLines[hoveredTarget.index]) hoveredTarget = null;
+      else if (hoveredTarget?.kind === 'shape' && !cloudShapes[hoveredTarget.index]) hoveredTarget = null;
+
+      priceLines.forEach(l => candleSeries.removePriceLine(l)); priceLines = [];
+      cloudLines.forEach(item => priceLines.push(createSolidPriceLine(item, false)));
+      syncPriceLinesStyle(); renderDrawings(); renderDrawingsList(); updateStatusText();
+    }, err => { statusBadge.style.color = '#ef5350'; statusBadge.textContent = `❌ 雲端同步失敗: ${err.message}`; });
   }
 
-  toggleMa.onchange = () => { applyVisibility(); if (lastCandles.length) updateLegends(lastCandles[keyboardBarIndex >= 0 ? keyboardBarIndex : lastCandles.length - 1]); };
-  toggleBb.onchange = () => { applyVisibility(); if (lastCandles.length) updateLegends(lastCandles[keyboardBarIndex >= 0 ? keyboardBarIndex : lastCandles.length - 1]); };
-  toggleDeduct.onchange = () => updateDeductionMarkers();
+  function startLiveRefresh(sym, intv) {
+    if (liveTimer) { clearInterval(liveTimer); liveTimer = null; }
+    liveTimer = setInterval(async () => {
+      if (sym !== currentSymbol || intv !== currentInterval || dragState || isPaneResizing) return;
+      try {
+        const { data } = await window.MarketAPI.fetchCandles(sym, intv, true);
+        if (sym !== currentSymbol || intv !== currentInterval || !data.length) return;
+        const map = new Map(lastCandles.map(c => [c.time, c]));
+        data.forEach(c => map.set(c.time, c));
+        lastCandles = Array.from(map.values()).sort((a, b) => a.time - b.time);
+        renderAllSeries(lastCandles, false);
+      } catch (e) {}
+    }, 3000);
+  }
+
+  async function switchSymbol(rawSym, opts = {}) {
+    const clean = normalizeSymbolCode(rawSym);
+    if (!clean) return;
+    if (opts.preserveTimeRange && lastCandles.length) preservedTimeRange = captureCurrentTimeRangeSnapshot();
+    else if (!opts.preserveTimeRange) preservedTimeRange = null;
+
+    currentSymbol = clean;
+    const matchedGrp = findWatchlistItem(clean) || findBuiltinWatchlistItem(clean);
+    if (matchedGrp) { activeGroupId = matchedGrp.group.id; renderGroupSwitcherBar(); }
+    saveLastViewedState(currentSymbol, currentInterval);
+
+    if (isDrawMode) setDrawMode(false);
+    const optEl = [...symbolSelect.options].find(o => o.value === clean);
+    if (optEl) { symbolSelect.value = clean; currentName = optEl.textContent.replace(/^⭐\s*/, '').split(' (')[0].trim(); }
+    else currentName = favMap[clean] || clean;
+    updateFavButtonState();
+
+    statusBadge.style.color = '#ffeb3b';
+    statusBadge.textContent = `⏳ 載入 ${currentName} (${clean}) [${TF_NAMES[currentInterval] || currentInterval}]...`;
+    bindCloudDrawings(currentSymbol, currentInterval);
+
+    try {
+      const { sym, data } = await window.MarketAPI.fetchCandles(clean, currentInterval, false);
+      if (sym !== currentSymbol) {
+        currentSymbol = sym;
+        saveLastViewedState(currentSymbol, currentInterval);
+        bindCloudDrawings(currentSymbol, currentInterval);
+      }
+      lastCandles = data;
+      const resolvedName = await window.MarketAPI.fetchChineseName(currentSymbol, symbolSelect, favMap);
+      if (resolvedName && resolvedName !== currentSymbol) { currentName = resolvedName; updateFavButtonState(); }
+      renderAllSeries(lastCandles, true);
+      updateStatusText();
+      startLiveRefresh(currentSymbol, currentInterval);
+    } catch (err) {
+      statusBadge.style.color = '#ef5350'; statusBadge.textContent = `❌ ${err.message}`;
+    }
+  }
+
+  [toggleMa, toggleBb, toggleDeduct].forEach(el => el.addEventListener('change', () => {
+    applyVisibility();
+    if (lastCandles.length) {
+      const idx = keyboardBarIndex >= 0 ? Math.min(lastCandles.length - 1, keyboardBarIndex) : lastCandles.length - 1;
+      updateLegends(lastCandles[idx]);
+    }
+  }));
 
   symbolSelect.onchange = () => {
-    if (!symbolSelect.value) return;
-    const selectedOpt = symbolSelect.options[symbolSelect.selectedIndex];
-    const parentOg = selectedOpt?.parentElement?.tagName === 'OPTGROUP' ? selectedOpt.parentElement : null;
-    if (parentOg && parentOg.id !== 'fav-group') {
-      const grpId = parentOg.dataset.customWl === '1'
-        ? watchlistGroups.find(g => `⭐ ${g.name}` === parentOg.label)?.id
-        : slugifyBuiltinGroupId(parentOg.label);
-      if (grpId) { activeGroupId = grpId; renderGroupSwitcherBar(); }
-    }
+    const matchedGrp = findWatchlistItem(symbolSelect.value) || findBuiltinWatchlistItem(symbolSelect.value);
+    if (matchedGrp) { activeGroupId = matchedGrp.group.id; renderGroupSwitcherBar(); }
     switchSymbol(symbolSelect.value);
   };
   intervalSelect.onchange = () => {
@@ -4360,9 +4336,9 @@ function initApp() {
     saveLastViewedState(currentSymbol, currentInterval);
     switchSymbol(currentSymbol, { preserveTimeRange: false });
   };
-  searchBtn.onclick = () => switchSymbol(customInput.value);
-  customInput.onkeydown = e => { if (e.key === 'Enter') switchSymbol(customInput.value); };
+  searchBtn.onclick = () => { if (customInput.value.trim()) switchSymbol(customInput.value.trim()); };
+  customInput.addEventListener('keydown', e => { if (e.key === 'Enter' && customInput.value.trim()) switchSymbol(customInput.value.trim()); });
 
   syncAllChartSizes();
-  switchSymbol(currentSymbol, { preserveTimeRange: false });
+  switchSymbol(currentSymbol);
 }
