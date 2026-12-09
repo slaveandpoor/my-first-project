@@ -6,7 +6,6 @@ window.MarketAPI = {
     if (!Array.isArray(list) || !list.length) return [];
 
     const dedupByTime = new Map();
-
     for (const bar of list) {
       if (!bar || typeof bar.time !== 'number' || Number.isNaN(bar.time)) continue;
       let t = bar.time;
@@ -25,17 +24,15 @@ window.MarketAPI = {
 
       const existing = dedupByTime.get(t);
       if (!existing) {
-        dedupByTime.set(t, { ...bar, time: t, volume: Number(bar.volume || 0) });
+        dedupByTime.set(t, { ...bar, time: t });
       } else {
-        const prevVol = Number(existing.volume || 0);
-        const nextVol = Number(bar.volume || 0);
         dedupByTime.set(t, {
           time: t,
           open: existing.open,
           high: Math.max(existing.high, bar.high),
           low: Math.min(existing.low, bar.low),
           close: bar.close,
-          volume: Math.max(prevVol, nextVol)
+          volume: Math.max(existing.volume || 0, bar.volume || 0)
         });
       }
     }
@@ -172,12 +169,13 @@ window.MarketAPI = {
       high: Number(q.high.at(i)?.toFixed(2)),
       low: Number(q.low.at(i)?.toFixed(2)),
       close: Number(q.close.at(i)?.toFixed(2)),
-      volume: q.volume ? (Number(q.volume.at(i)) || 0) : 0
+      volume: q.volume ? (q.volume.at(i) || 0) : 0
     })).filter(c => !isNaN(c.open) && !isNaN(c.close));
 
     const list = this.normalizeCandlesForInterval(rawList, intv);
     if (!list.length) throw new Error('empty');
 
+    // 以 meta.regularMarketPrice 同步最新報價，縮短盤中尚未寫入最後一根收盤的延遲
     if (!Number.isNaN(metaPrice) && metaPrice > 0) {
       const lastBar = list[list.length - 1];
       const roundedMeta = Number(metaPrice.toFixed(2));
@@ -201,7 +199,7 @@ window.MarketAPI = {
       }
     }
 
-    return this.normalizeCandlesForInterval(list, intv);
+    return list;
   },
 
   async queryYahooHost(host, sym, intv, range) {
