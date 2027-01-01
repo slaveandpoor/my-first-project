@@ -3893,7 +3893,7 @@ function initApp() {
       ? ` <span style="color:${activeSnapLabel ? '#ffeb3b' : '#90caf9'}">游標:${activeCursorPrice}</span>`
       : '';
     const mark = key => activeSnapLabel === key
-      ? `<strong style="color:#ffeb3b">(★)</strong>`
+      ? `<strong style="color:#ffeb3b">('★')</strong>`
       : '';
     const ohlcHtml = `<span style="color:${clr}">開:${bar.open}${mark('開')} 高:${bar.high}${mark('高')} 低:${bar.low}${mark('低')} 收:${bar.close}${mark('收')}</span>`;
 
