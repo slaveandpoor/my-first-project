@@ -4268,52 +4268,53 @@ function initApp() {
       updateStatusText();
     } catch (err) {
       statusBadge.style.color = '#ef5350';
-      statusBadge.textContent = `❌ ${currentSymbol}: ${err.message}`;
+      statusBadge.textContent = `❌ ${currentSymbol} 載入失敗: ${err.message}`;
     }
-
     if (liveTimer) clearInterval(liveTimer);
     liveTimer = setInterval(async () => {
+      if (isDrawMode || dragState) return;
       try {
         const res = await window.MarketAPI.fetchCandles(currentSymbol, currentInterval);
-        const candles = res.candles;
-        if (!candles.length) return;
-        lastCandles = candles;
-        const last = candles.at(-1);
-        candleSeries.update(last);
-        volumeSeries.update({ time: last.time, value: last.volume, color: getVolColor(last) });
-        applyIndicators(candles);
-        computeSubIndicators(candles, currentInterval);
-        syncPointsWithCandles();
-        renderDrawings();
-        updateLegends(last);
+        if (!res.candles.length) return;
+        const latest = res.candles.at(-1);
+        const prevLatest = lastCandles.at(-1);
+        const hasNewBar = !prevLatest || prevLatest.time !== latest.time;
+        lastCandles = res.candles;
+        candleSeries.update(latest);
+        volumeSeries.update({ time: latest.time, value: latest.volume, color: getVolColor(latest) });
+        applyIndicators(res.candles); computeSubIndicators(res.candles, currentInterval);
+        if (hasNewBar) applyDefaultVisibleRange(res.candles);
+        syncPointsWithCandles(); renderDrawings(); updateLegends(latest);
       } catch (e) {}
     }, 60000);
   }
 
-  (async () => {
+  async function initWatchlistAndStart() {
     try {
       const [wlDoc, orderDoc] = await Promise.all([
         db.collection('user_settings').doc('watchlist_groups_v1').get(),
         db.collection('user_settings').doc('unified_group_order_v1').get()
       ]);
-      if (orderDoc.exists && Array.isArray(orderDoc.data()?.order) && orderDoc.data().order.length) {
-        unifiedGroupOrder = orderDoc.data().order.filter(Boolean);
-        saveLocalUnifiedOrder();
-      }
       if (wlDoc.exists && Array.isArray(wlDoc.data()?.groups) && wlDoc.data().groups.length) {
         watchlistGroups = wlDoc.data().groups;
-        saveLocalWatchlist();
-      } else if (!watchlistInitialized) {
-        await db.collection('user_settings').doc('watchlist_groups_v1').set({ groups: watchlistGroups, updatedAt: Date.now() }, { merge: true });
+      } else if (!watchlistGroups.length) {
+        watchlistGroups = cloneDefaultWatchlist();
       }
+      if (orderDoc.exists && Array.isArray(orderDoc.data()?.order) && orderDoc.data().order.length) {
+        unifiedGroupOrder = orderDoc.data().order; saveLocalUnifiedOrder();
+      }
+      buildBuiltinMarketGroups();
+      favMap = getFlatFavMap();
+      saveLocalWatchlist();
+      renderWatchlistDropdown();
+      renderGroupSwitcherBar();
     } catch (e) {
-      console.warn('讀取雲端自選分類失敗，改用本機快取:', e);
+      console.warn('讀取自選清單失敗，使用本機快取:', e);
     }
     watchlistInitialized = true;
-    buildBuiltinMarketGroups();
-    favMap = getFlatFavMap();
-    renderWatchlistDropdown();
-    renderGroupSwitcherBar();
-    switchSymbol(currentSymbol);
-  })();
+    await switchSymbol(currentSymbol);
+  }
+
+  syncAllChartSizes();
+  initWatchlistAndStart();
 }
