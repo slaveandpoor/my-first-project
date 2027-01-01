@@ -309,6 +309,20 @@ function initApp() {
     }
   }
 
+  function continueDrawMode(reasonText = '') {
+    isDrawMode = true;
+    pendingPoint = null;
+    hoverPoint = null;
+    drawBtn.classList.add('active');
+    drawBtn.textContent = '⏹️ 取消畫圖';
+    renderDrawings();
+    updateStatusText();
+    if (reasonText) {
+      statusBadge.style.color = '#ffeb3b';
+      statusBadge.textContent = `${reasonText}（可繼續畫線，按取消畫圖或 ESC 停止）`;
+    }
+  }
+
   if (chartsWrapper) {
     chartsWrapper.style.position = 'relative';
     chartsWrapper.style.overflow = 'hidden';
@@ -3929,8 +3943,8 @@ function initApp() {
       const draftText = draftKeys.length === LAYER_KEYS.length ? '全' : (draftKeys.map(k => LAYER_LABELS[k]).join('+') || '預設');
       statusBadge.style.color = '#ffeb3b';
       statusBadge.textContent = pendingPoint
-        ? `✏️ [${tfName}/${draftText}] ${toolName}：請點第 2 點 (ESC取消)`
-        : `✏️ [${tfName}/${draftText}] ${toolName}：請點第 1 點 (ESC取消)`;
+        ? `✏️ [${tfName}/${draftText}] ${toolName}：請點第 2 點 (取消畫線/ESC停止)`
+        : `✏️ [${tfName}/${draftText}] ${toolName}：連續畫線中，請點第 1 點 (取消畫線/ESC停止)`;
     } else if (selectedTarget) {
       const selName = selectedTarget.kind === 'marker'
         ? `標籤(${selectedTarget.markerKey})`
@@ -4215,13 +4229,13 @@ function initApp() {
     pushUndoSnapshot();
     if (tool === 'hline') {
       await docRef.set({ interval: currentInterval, lines: firebase.firestore.FieldValue.arrayUnion({ price: snapped.price, color, lineWidth, interval: currentInterval, ...layerPayload }) }, { merge: true });
-      exitDrawMode('✅ 已新增水平切線（已退出畫圖模式）');
+      continueDrawMode('✅ 已新增水平切線');
       return;
     }
     if (tool === 'vline') {
       const vPt = { logical: snapped.logical, time: snapped.time, price: snapped.price };
       await docRef.set({ interval: currentInterval, shapes: firebase.firestore.FieldValue.arrayUnion({ id: Date.now(), interval: currentInterval, ...layerPayload, type: 'vline', p1: vPt, color, lineWidth }) }, { merge: true });
-      exitDrawMode('✅ 已新增垂直切線（已退出畫圖模式）');
+      continueDrawMode('✅ 已新增垂直切線');
       return;
     }
     if (!pendingPoint) {
@@ -4232,7 +4246,7 @@ function initApp() {
 
     const p1 = pendingPoint, p2 = snapped;
     pendingPoint = null; hoverPoint = null;
-    if (tool === 'textBox') { exitDrawMode(); openCreateNoteModal(p1, p2); return; }
+    if (tool === 'textBox') { continueDrawMode(); openCreateNoteModal(p1, p2); return; }
     const shape = { id: Date.now(), interval: currentInterval, ...layerPayload, type: tool, p1, p2, color, lineWidth };
     if (tool === 'rect') {
       const ratios = getRatios();
@@ -4243,7 +4257,7 @@ function initApp() {
     else if (tool === 'measure') { shape.p1LabelHidden = true; shape.p2LabelHidden = true; shape.labelHidden = false; }
 
     await docRef.set({ interval: currentInterval, shapes: firebase.firestore.FieldValue.arrayUnion(shape) }, { merge: true });
-    exitDrawMode('✅ 已新增圖形（已退出畫圖模式）');
+    continueDrawMode('✅ 已新增圖形');
   });
 
   drawBtn.onclick = () => {
@@ -4372,20 +4386,15 @@ function initApp() {
       renderWatchlistDropdown();
       renderGroupSwitcherBar();
       if (watchlistBackdrop?.classList.contains('open')) renderWatchlistManagerModal();
-      if (lastCandles.length) {
-        const matchedOpt = [...symbolSelect.options].find(o => o.value === currentSymbol);
-        currentName = favMap[currentSymbol] || (matchedOpt ? matchedOpt.textContent.replace(/^⭐\s*/, '').split(' (')[0].trim() : currentName);
-        updateLegends(lastCandles.at(-1));
-        updateStatusText();
-      }
     } catch (e) {
-      console.warn('讀取雲端自選分類失敗，使用本機快取:', e);
+      console.warn('載入自選分類失敗，改用本機快取:', e);
     } finally {
       watchlistInitialized = true;
     }
   }
 
+  resizeCanvas();
+  syncAllChartSizes();
   initWatchlistGroups();
-  applyResponsiveChartOpts();
-  switchSymbol(currentSymbol);
+  switchSymbol(currentSymbol, { preserveTimeRange: false });
 }
