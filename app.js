@@ -2217,7 +2217,7 @@ function initApp() {
     });
   });
 
-  // ===== 游標靠近開/高/低/收自動黏貼 =====
+  // ===== 游標靠近當下日期「開/高/低/收」價格自動定位 =====
   function resolveSnappedPoint(point, time) {
     if (!point || !lastCandles.length) return null;
     const ts = chart.timeScale();
@@ -2234,24 +2234,16 @@ function initApp() {
     let snappedPrice = Number(Number(rawPrice).toFixed(2));
     let snapLabel = '';
 
-    const snapPxTol = isMobile() ? 18 : 13;
-    let best = null, bestDist = Infinity;
-    const checkIndices = [];
+    const snapPxTol = isMobile() ? 22 : 16;
     if (idx >= 0 && idx < lastCandles.length) {
-      checkIndices.push(idx);
-      if (idx - 1 >= 0) checkIndices.push(idx - 1);
-      if (idx + 1 < lastCandles.length) checkIndices.push(idx + 1);
-    }
-
-    checkIndices.forEach(cIdx => {
-      const bar = lastCandles[cIdx];
-      if (!bar) return;
+      const bar = lastCandles[idx];
       const candidates = [
         { key: '開', val: bar.open },
         { key: '高', val: bar.high },
         { key: '低', val: bar.low },
         { key: '收', val: bar.close }
       ];
+      let best = null, bestDist = Infinity;
       candidates.forEach(cand => {
         const cy = candleSeries.priceToCoordinate(cand.val);
         if (cy !== null && cy !== undefined && !Number.isNaN(cy)) {
@@ -2262,11 +2254,10 @@ function initApp() {
           }
         }
       });
-    });
-
-    if (best) {
-      snappedPrice = Number(Number(best.val).toFixed(2));
-      snapLabel = best.key;
+      if (best) {
+        snappedPrice = Number(Number(best.val).toFixed(2));
+        snapLabel = best.key;
+      }
     }
 
     const rawLogical = point.x != null ? ts.coordinateToLogical(point.x) : null;
@@ -2288,7 +2279,7 @@ function initApp() {
       return { price: fallback, label: '' };
     }
 
-    const snapPxTol = isMobile() ? 18 : 13;
+    const snapPxTol = isMobile() ? 22 : 16;
     let best = null;
     let bestDist = Infinity;
 
@@ -2314,21 +2305,12 @@ function initApp() {
 
     if (barIdx >= 0 && barIdx < lastCandles.length) {
       addBarCandidates(lastCandles[barIdx]);
-      if (barIdx - 1 >= 0) addBarCandidates(lastCandles[barIdx - 1]);
-      if (barIdx + 1 < lastCandles.length) addBarCandidates(lastCandles[barIdx + 1]);
     } else if (mx != null && !Number.isNaN(mx)) {
       const log = chart.timeScale().coordinateToLogical(mx);
       if (log !== null && !Number.isNaN(log)) {
         const approxIdx = Math.max(0, Math.min(lastCandles.length - 1, Math.round(log)));
         addBarCandidates(lastCandles[approxIdx]);
-        if (approxIdx - 1 >= 0) addBarCandidates(lastCandles[approxIdx - 1]);
-        if (approxIdx + 1 < lastCandles.length) addBarCandidates(lastCandles[approxIdx + 1]);
       }
-    } else {
-      const range = chart.timeScale().getVisibleLogicalRange();
-      const start = range ? Math.max(0, Math.floor(range.from)) : 0;
-      const end = range ? Math.min(lastCandles.length - 1, Math.ceil(range.to)) : lastCandles.length - 1;
-      for (let i = start; i <= end; i++) addBarCandidates(lastCandles[i]);
     }
 
     if (best) return { price: Number(Number(best.val).toFixed(2)), label: best.key };
@@ -4159,8 +4141,8 @@ function initApp() {
         snapped = resolveSnappedPoint(param.point, t);
         activeSnapLabel = snapped?.snapLabel || '';
         activeCursorPrice = snapped?.price ?? null;
-        if (snapped?.snapLabel && snapped.time != null) {
-          chart.setCrosshairPosition(snapped.price, snapped.time, candleSeries);
+        if (snapped?.snapLabel) {
+          chart.setCrosshairPosition(snapped.price, bar.time, candleSeries);
         }
       } else {
         activeSnapLabel = '';
@@ -4176,7 +4158,10 @@ function initApp() {
         const subInfo = subDataMap.get(t);
         const anchorSeries = currentInterval === '1mo' ? kdKSeries : (currentInterval === '1wk' ? bias18Series : macdDifSeries);
         c.setCrosshairPosition(subInfo ? subInfo.anchor : 0, t, anchorSeries);
-      } else if (c === chart && bar) c.setCrosshairPosition(bar.close, t, candleSeries);
+      } else if (c === chart && bar) {
+        const targetPrice = (snapped?.snapLabel ? snapped.price : bar.close);
+        c.setCrosshairPosition(targetPrice, t, candleSeries);
+      }
     });
 
     if (srcChart === chart) {
@@ -4366,35 +4351,37 @@ function initApp() {
         db.collection('user_settings').doc('watchlist_groups_v1').get(),
         db.collection('user_settings').doc('unified_group_order_v1').get()
       ]);
-
-      if (wlDoc.exists && Array.isArray(wlDoc.data()?.groups) && wlDoc.data().groups.length) {
-        watchlistGroups = wlDoc.data().groups;
-      } else if (!watchlistGroups.length) {
-        watchlistGroups = cloneDefaultWatchlist();
-      }
-
       if (orderDoc.exists && Array.isArray(orderDoc.data()?.order) && orderDoc.data().order.length) {
-        unifiedGroupOrder = orderDoc.data().order.filter(Boolean);
-        saveLocalUnifiedOrder();
-      } else if (!unifiedGroupOrder.length) {
-        unifiedGroupOrder = loadLocalUnifiedOrder();
+        unifiedGroupOrder = orderDoc.data().order.filter(Boolean); saveLocalUnifiedOrder();
       }
-
-      buildBuiltinMarketGroups();
-      favMap = getFlatFavMap();
-      saveLocalWatchlist();
-      renderWatchlistDropdown();
-      renderGroupSwitcherBar();
+      if (wlDoc.exists && Array.isArray(wlDoc.data()?.groups)) {
+        watchlistGroups = wlDoc.data().groups;
+      } else {
+        const legacyDoc = await db.collection('user_settings').doc('favorites').get();
+        if (legacyDoc.exists && legacyDoc.data()?.items && Object.keys(legacyDoc.data().items).length) {
+          watchlistGroups = [{ id: 'grp_default', name: '預設自選', items: Object.entries(legacyDoc.data().items).map(([symbol, label]) => ({ symbol, label })) }];
+        } else {
+          watchlistGroups = cloneDefaultWatchlist();
+          await db.collection('user_settings').doc('watchlist_groups_v1').set({ groups: watchlistGroups, updatedAt: Date.now() }, { merge: true });
+        }
+      }
+      if (unifiedGroupOrder.length) syncGroupArraysFromUnifiedList(getOrderedAllGroups());
+      favMap = getFlatFavMap(); saveLocalWatchlist();
+      renderWatchlistDropdown(); renderGroupSwitcherBar();
       if (watchlistBackdrop?.classList.contains('open')) renderWatchlistManagerModal();
-    } catch (e) {
-      console.warn('載入自選分類失敗，改用本機快取:', e);
-    } finally {
       watchlistInitialized = true;
+    } catch (e) {
+      console.warn('載入自選分類失敗，改用本地/預設:', e);
+      favMap = getFlatFavMap(); renderWatchlistDropdown(); renderGroupSwitcherBar(); watchlistInitialized = true;
     }
   }
 
-  resizeCanvas();
-  syncAllChartSizes();
-  initWatchlistGroups();
+  initWatchlistGroups().then(() => {
+    const optMatch = [...symbolSelect.options].find(o => o.value === currentSymbol);
+    if (favMap[currentSymbol]) currentName = favMap[currentSymbol];
+    else if (optMatch) currentName = optMatch.textContent.replace(/^⭐\s*/, '').split(' (')[0].trim();
+    updateFavButtonState();
+    if (lastCandles.length) updateLegends(lastCandles.at(-1));
+  });
   switchSymbol(currentSymbol, { preserveTimeRange: false });
 }
