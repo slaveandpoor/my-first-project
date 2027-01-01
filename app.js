@@ -2218,16 +2218,16 @@ function initApp() {
       const b18Data = [], zeroData = [];
       for (let i = 0; i < candles.length; i++) {
         const t = candles[i].time;
-        const v18_6 = (ma18[i] !== null && ma6[i] !== null && ma6[i] !== 0)
-          ? r2(((ma18[i] - ma6[i]) / ma6[i]) * 100)
+        const v18_6 = (ma6[i] !== null && ma18[i] !== null && ma18[i] !== 0)
+          ? r2(((ma6[i] - ma18[i]) / ma18[i]) * 100)
           : null;
         if (v18_6 !== null) b18Data.push({ time: t, value: v18_6 });
         zeroData.push({ time: t, value: 0 });
         subDataMap.set(t, {
           mode: 'bias',
           bias18: v18_6,
-          ma18: ma18[i] !== null ? r2(ma18[i]) : null,
           ma6: ma6[i] !== null ? r2(ma6[i]) : null,
+          ma18: ma18[i] !== null ? r2(ma18[i]) : null,
           anchor: v18_6 ?? 0
         });
       }
@@ -2261,7 +2261,7 @@ function initApp() {
       subLegend.innerHTML = `<strong style="color:#fff">KD(9,3,3)</strong>  <span style="color:#ffeb3b">K:${info.k}</span>  <span style="color:#00e5ff">D:${info.d}</span>`;
     } else if (info.mode === 'bias') {
       const biasColor = (info.bias18 ?? 0) >= 0 ? '#69f0ae' : '#ef5350';
-      subLegend.innerHTML = `<strong style="color:#fff">18-6乖離(短18,長6)</strong>  <span style="color:${biasColor}">乖離:${info.bias18 !== null ? info.bias18 + '%' : '--'}</span>  <span style="color:#00e5ff">MA18:${info.ma18 ?? '--'}</span>  <span style="color:#ffeb3b">MA6:${info.ma6 ?? '--'}</span>`;
+      subLegend.innerHTML = `<strong style="color:#fff">18-6乖離(短6,長18)</strong>  <span style="color:${biasColor}">乖離:${info.bias18 !== null ? info.bias18 + '%' : '--'}</span>  <span style="color:#ffeb3b">MA6:${info.ma6 ?? '--'}</span>  <span style="color:#00e5ff">MA18:${info.ma18 ?? '--'}</span>`;
     } else if (info.mode === 'macd') {
       const oscColor = (info.osc ?? 0) >= 0 ? '#26a69a' : '#ef5350';
       subLegend.innerHTML = `<strong style="color:#fff">MACD(12,26,9)</strong>  <span style="color:#ffffff">DIF:${info.dif ?? '--'}</span>  <span style="color:#ffeb3b">MACD:${info.dea ?? '--'}</span>  <span style="color:${oscColor}">OSC:${info.osc ?? '--'}</span>`;
