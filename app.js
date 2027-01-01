@@ -1797,9 +1797,9 @@ function initApp() {
     const mobileDefaultBarsMap = { '1mo': 120, '1wk': 130, '1d': 150, '60m': 160 };
     let showBars = mobileDefaultBarsMap[currentInterval] || 140;
     if (!isMobile()) {
-      if (currentInterval === '60m') showBars = estimateBarsForDuration(candles, Math.round(6.5 * 30.4375 * 86400), 320);
+      if (currentInterval === '60m') showBars = estimateBarsForDuration(candles, Math.round(4 * 30.4375 * 86400), 200);
       else if (currentInterval === '1wk') showBars = estimateBarsForDuration(candles, Math.round(2.5 * 365.25 * 86400), 130);
-      else if (currentInterval === '1d') showBars = estimateBarsForDuration(candles, Math.round(11 * 30.4375 * 86400), 225);
+      else if (currentInterval === '1d') showBars = estimateBarsForDuration(candles, Math.round(12 * 30.4375 * 86400), 245);
       else if (currentInterval === '1mo') showBars = 120;
     }
     if (total > showBars) {
@@ -3984,7 +3984,8 @@ function initApp() {
     const clean = rawSym.trim().toUpperCase();
     if (!clean) return;
     if (liveTimer) { clearInterval(liveTimer); liveTimer = null; }
-    if (opts.preserveTimeRange && lastCandles.length) preservedTimeRange = captureCurrentTimeRangeSnapshot();
+    const shouldPreserve = opts.preserveTimeRange !== false && lastCandles.length > 0;
+    if (shouldPreserve) preservedTimeRange = captureCurrentTimeRangeSnapshot();
     else preservedTimeRange = null;
 
     statusBadge.style.color = '#ffeb3b';
