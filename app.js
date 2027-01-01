@@ -2384,6 +2384,7 @@ function initApp() {
     syncingCross = false;
     activeSnapLabel = '收盤';
     updateLegends(bar); updateSubLegend(bar.time);
+    scheduleRenderDrawings();
     if (isDrawMode && pendingPoint) {
       hoverPoint = { logical: clamped, time: bar.time, price: bar.close };
       renderDrawings();
@@ -3066,11 +3067,71 @@ function initApp() {
     drawCtx.restore();
   }
 
+  // ===== 主圖下方扣抵位置三角形 =====
+  function drawDeductionTriangles() {
+    if (!toggleDeduct?.checked || !lastCandles.length) return;
+    const plotW = chartContainer.clientWidth - getPriceScaleWidth();
+    const plotH = chartContainer.clientHeight;
+    if (plotW <= 20 || plotH <= 20) return;
+
+    const ts = chart.timeScale();
+    const refIdx = keyboardBarIndex >= 0
+      ? Math.min(lastCandles.length - 1, keyboardBarIndex)
+      : lastCandles.length - 1;
+
+    const periods = [3, 6, 18, 60, 120, 240];
+    const groupsByIdx = new Map();
+
+    periods.forEach(p => {
+      const dIdx = refIdx - p;
+      if (dIdx < 0) return;
+      const cfg = MA_CONFIG.find(c => c.period === p);
+      if (!groupsByIdx.has(dIdx)) groupsByIdx.set(dIdx, []);
+      groupsByIdx.get(dIdx).push({ period: p, color: cfg?.color || '#d1d4dc' });
+    });
+
+    drawCtx.save();
+    drawCtx.beginPath();
+    drawCtx.rect(0, 0, plotW, plotH);
+    drawCtx.clip();
+
+    const baseY = plotH - 3;
+    const triH = isMobile() ? 6 : 7;
+    const triHalfW = isMobile() ? 4.5 : 5.5;
+
+    groupsByIdx.forEach((items, dIdx) => {
+      const x0 = ts.logicalToCoordinate(dIdx);
+      if (x0 === null || x0 === undefined || Number.isNaN(x0)) return;
+      if (x0 < -24 || x0 > plotW + 24) return;
+
+      items.forEach((it, i) => {
+        const offsetX = (i - (items.length - 1) / 2) * (isMobile() ? 6 : 7.5);
+        const cx = x0 + offsetX;
+        const isRef = items.length === 1;
+
+        drawCtx.beginPath();
+        drawCtx.moveTo(cx, baseY - triH);
+        drawCtx.lineTo(cx - triHalfW, baseY);
+        drawCtx.lineTo(cx + triHalfW, baseY);
+        drawCtx.closePath();
+
+        drawCtx.fillStyle = it.color + (isRef ? 'cc' : '99');
+        drawCtx.fill();
+        drawCtx.lineWidth = 1.2;
+        drawCtx.strokeStyle = '#131722';
+        drawCtx.stroke();
+      });
+    });
+
+    drawCtx.restore();
+  }
+
   function renderDrawings() {
     const w = chartContainer.clientWidth;
     const h = chartContainer.clientHeight;
     drawCtx.clearRect(0, 0, w, h);
     drawCandlePriceMarkers();
+    drawDeductionTriangles();
 
     cloudShapes.forEach((s, idx) => {
       if (!isItemVisibleInCurrentView(s)) return;
@@ -3779,23 +3840,7 @@ function initApp() {
       bbHtml = `  <span style="color:#2962ff">BB上:${info.bb.up}</span> <span style="color:#ef5350">中:${info.bb.mid}</span> <span style="color:#26a69a">下:${info.bb.low}</span>`;
     }
 
-    let deductHtml = '';
-    if (toggleDeduct.checked && lastCandles.length) {
-      const curIdx = findCandleIndexByTime(bar.time);
-      if (curIdx >= 0) {
-        const parts = [3, 6, 18, 60, 120, 240].map(p => {
-          const cfg = MA_CONFIG.find(c => c.period === p);
-          if (curIdx >= p) {
-            const dBar = lastCandles[curIdx - p];
-            return `<span style="color:${cfg?.color || '#d1d4dc'}">扣${p}:${dBar.close}(${formatMmDd(dBar.time)})</span>`;
-          }
-          return `<span style="color:#666">扣${p}:--</span>`;
-        });
-        deductHtml = '<br>' + parts.join('  ');
-      }
-    }
-
-    ohlcLegend.innerHTML = `<strong style="color:#fff">${currentName}</strong> (${currentSymbol})  ${fmtTime(bar.time)}${snapText}  <span style="color:${cls}">開:${bar.open} 高:${bar.high} 低:${bar.low} 收:${bar.close}</span>  <span style="color:#ffd54f">實體:${m.bodyPct} 影線比:${m.shadowRatio} 振幅:${m.rangePct} 上下影:${m.upperLowerShadowRatio}</span>${bbHtml}${maHtml}${deductHtml}`;
+    ohlcLegend.innerHTML = `<strong style="color:#fff">${currentName}</strong> (${currentSymbol})  ${fmtTime(bar.time)}${snapText}  <span style="color:${cls}">開:${bar.open} 高:${bar.high} 低:${bar.low} 收:${bar.close}</span>  <span style="color:#ffd54f">實體:${m.bodyPct} 影線比:${m.shadowRatio} 振幅:${m.rangePct} 上下影:${m.upperLowerShadowRatio}</span>${bbHtml}${maHtml}`;
 
     const volMaHtml = (info && Object.keys(info.volMa).length)
       ? '  ' + VOL_MA_CONFIG.map(cfg => `<span style="color:${cfg.color}">${cfg.label}:${info.volMa[cfg.period] !== undefined ? fmtVol(info.volMa[cfg.period]) : '--'}</span>`).join('  ')
@@ -3814,6 +3859,7 @@ function initApp() {
       const idx = keyboardBarIndex >= 0 ? Math.min(lastCandles.length - 1, keyboardBarIndex) : lastCandles.length - 1;
       updateLegends(lastCandles[idx]);
     }
+    scheduleRenderDrawings();
   }
   toggleMa.onchange = applyIndicatorVisibility;
   toggleBb.onchange = applyIndicatorVisibility;
@@ -3822,6 +3868,7 @@ function initApp() {
       const idx = keyboardBarIndex >= 0 ? Math.min(lastCandles.length - 1, keyboardBarIndex) : lastCandles.length - 1;
       updateLegends(lastCandles[idx]);
     }
+    scheduleRenderDrawings();
   };
 
   function syncCrosshair(srcChart, targetCharts, param) {
@@ -3833,6 +3880,7 @@ function initApp() {
         if (lastCandles.length) {
           const idx = keyboardBarIndex >= 0 ? Math.min(lastCandles.length - 1, keyboardBarIndex) : lastCandles.length - 1;
           activeSnapLabel = ''; updateLegends(lastCandles[idx]); updateSubLegend(lastCandles[idx].time);
+          scheduleRenderDrawings();
         }
         return;
       }
@@ -3843,6 +3891,7 @@ function initApp() {
         const snapped = resolveSnappedPoint(param.point, bar.time);
         activeSnapLabel = snapped?.snapLabel || '';
         updateLegends(bar); updateSubLegend(bar.time);
+        scheduleRenderDrawings();
         if (srcChart === chart && isDrawMode && pendingPoint) {
           hoverPoint = snapped || { logical: idx, time: bar.time, price: bar.close };
           renderDrawings();
