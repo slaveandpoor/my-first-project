@@ -106,62 +106,58 @@ function initApp() {
   const noteCancelBtn = document.getElementById('note-cancel-btn');
   const noteConfirmBtn = document.getElementById('note-confirm-btn');
 
-  const LAYER_KEYS = ['wave', 'pattern', 'structure', 'rank'];
-  const LAYER_LABELS = { wave: '波', pattern: '型', structure: '結', rank: '排' };
+  // ===== 5 種歸屬：預設(base)、波(wave)、型(pattern)、結(structure)、排(rank) =====
+  const LAYER_KEYS = ['base', 'wave', 'pattern', 'structure', 'rank'];
+  const LAYER_LABELS = { base: '預設', wave: '波', pattern: '型', structure: '結', rank: '排' };
   const activeLayers = new Set();
-  const draftAssignLayers = new Set();
+  const draftAssignLayers = new Set(['base']);
 
   function normalizeItemLayers(item) {
-    if (!item) return [];
+    if (!item) return ['base'];
+    const picked = [];
+    const pushKey = k => {
+      if (LAYER_KEYS.includes(k) && !picked.includes(k)) picked.push(k);
+    };
     if (Array.isArray(item.layers)) {
-      const unique = [];
-      item.layers.forEach(k => {
-        if (LAYER_KEYS.includes(k) && !unique.includes(k)) unique.push(k);
-      });
-      return unique;
+      item.layers.forEach(pushKey);
+    } else if (typeof item.layer === 'string') {
+      pushKey(item.layer === 'default' ? 'base' : item.layer);
     }
-    if (typeof item.layer === 'string' && LAYER_KEYS.includes(item.layer)) {
-      return [item.layer];
-    }
-    return [];
+    return picked.length ? picked : ['base'];
+  }
+
+  function getCurrentViewKeys() {
+    return activeLayers.size === 0 ? ['base'] : LAYER_KEYS.filter(k => activeLayers.has(k));
   }
 
   function isItemVisibleInCurrentView(item) {
     const layers = normalizeItemLayers(item);
-    if (activeLayers.size === 0) return layers.length === 0;
-    return layers.some(k => activeLayers.has(k));
+    const viewKeys = getCurrentViewKeys();
+    return viewKeys.some(k => layers.includes(k));
   }
 
   function getActiveLayerFilterList() {
     return LAYER_KEYS.filter(k => activeLayers.has(k));
   }
 
-  function getSingleScreenKeyForDrawing() {
-    if (activeLayers.size === 1) return getActiveLayerFilterList()[0];
-    if (activeLayers.size === 0) return null;
-    if (draftAssignLayers.size === 1) return LAYER_KEYS.find(k => draftAssignLayers.has(k)) || null;
-    return getActiveLayerFilterList()[0] || null;
-  }
-
-  function syncDraftToSingleScreenFromActive() {
+  function syncDraftToCurrentView() {
     draftAssignLayers.clear();
-    if (activeLayers.size === 1) {
-      draftAssignLayers.add(getActiveLayerFilterList()[0]);
-    }
+    getCurrentViewKeys().forEach(k => draftAssignLayers.add(k));
   }
 
   function getItemLayerBadgeText(item) {
     const layers = normalizeItemLayers(item);
-    if (!layers.length) return '[預設] ';
+    if (layers.length === LAYER_KEYS.length) return '[全] ';
     return `[${layers.map(k => LAYER_LABELS[k]).join('·')}] `;
   }
 
   function buildLayerPayloadForNewItem() {
-    const key = getSingleScreenKeyForDrawing();
-    const layers = key ? [key] : [];
+    const sourceSet = draftAssignLayers.size > 0 ? draftAssignLayers : new Set(getCurrentViewKeys());
+    const layers = LAYER_KEYS.filter(k => sourceSet.has(k));
+    const finalLayers = layers.length ? layers : ['base'];
     return {
-      layers,
-      layer: layers[0] || 'base'
+      layers: finalLayers,
+      layer: finalLayers[0]
     };
   }
 
@@ -190,17 +186,15 @@ function initApp() {
     });
   }
 
-  async function toggleItemLayerAssignment(kind, index, layerKey) {
-    if (!LAYER_KEYS.includes(layerKey)) return;
+  async function setItemLayers(kind, index, nextLayersRaw) {
     const list = kind === 'line' ? cloudLines : cloudShapes;
     const targetItem = list[index];
     if (!targetItem) return;
+    const nextLayers = LAYER_KEYS.filter(k => nextLayersRaw.includes(k));
+    const finalLayers = nextLayers.length ? nextLayers : ['base'];
+
     pushUndoSnapshot();
-    const nextSet = new Set(normalizeItemLayers(targetItem));
-    if (nextSet.has(layerKey)) nextSet.delete(layerKey);
-    else nextSet.add(layerKey);
-    const nextLayers = LAYER_KEYS.filter(k => nextSet.has(k));
-    const updatedItem = { ...targetItem, interval: currentInterval, layers: nextLayers, layer: nextLayers[0] || 'base' };
+    const updatedItem = { ...targetItem, interval: currentInterval, layers: finalLayers, layer: finalLayers[0] };
     if (kind === 'line') cloudLines = cloudLines.map((it, i) => i === index ? updatedItem : it);
     else cloudShapes = cloudShapes.map((it, i) => i === index ? updatedItem : it);
 
@@ -215,6 +209,25 @@ function initApp() {
     renderDrawingsList();
     updateStatusText();
     await persistCurrentDrawingsAndLabels();
+  }
+
+  async function toggleItemLayerAssignment(kind, index, layerKey) {
+    if (!LAYER_KEYS.includes(layerKey)) return;
+    const list = kind === 'line' ? cloudLines : cloudShapes;
+    const targetItem = list[index];
+    if (!targetItem) return;
+    const nextSet = new Set(normalizeItemLayers(targetItem));
+    if (nextSet.has(layerKey)) {
+      if (nextSet.size === 1) return;
+      nextSet.delete(layerKey);
+    } else {
+      nextSet.add(layerKey);
+    }
+    await setItemLayers(kind, index, [...nextSet]);
+  }
+
+  async function setItemAllLayers(kind, index) {
+    await setItemLayers(kind, index, [...LAYER_KEYS]);
   }
 
   function exitDrawMode(reasonText = '') {
@@ -411,17 +424,11 @@ function initApp() {
       if (activeLayers.has(key)) activeLayers.delete(key);
       else activeLayers.add(key);
 
-      if (isDrawMode) {
-        if (activeLayers.size <= 1) {
-          syncDraftToSingleScreenFromActive();
-        } else {
-          draftAssignLayers.clear();
-          draftAssignLayers.add(key);
-        }
+      if (!isDrawMode) {
+        syncDraftToCurrentView();
+      } else {
         pendingPoint = null;
         hoverPoint = null;
-      } else {
-        syncDraftToSingleScreenFromActive();
       }
 
       if (selectedTarget && selectedTarget.kind !== 'marker') {
@@ -451,28 +458,12 @@ function initApp() {
         await toggleItemLayerAssignment(selectedTarget.kind, selectedTarget.index, key);
         return;
       }
-      const alreadyOnlyThis = draftAssignLayers.size === 1 && draftAssignLayers.has(key);
-      activeLayers.clear();
-      draftAssignLayers.clear();
-      if (!alreadyOnlyThis) {
-        activeLayers.add(key);
+      if (draftAssignLayers.has(key)) {
+        if (draftAssignLayers.size > 1) draftAssignLayers.delete(key);
+      } else {
         draftAssignLayers.add(key);
       }
-      pendingPoint = null;
-      hoverPoint = null;
-      if (selectedTarget && selectedTarget.kind !== 'marker') {
-        const list = selectedTarget.kind === 'line' ? cloudLines : cloudShapes;
-        const targetItem = list[selectedTarget.index];
-        if (!targetItem || !isItemVisibleInCurrentView(targetItem)) {
-          selectedTarget = null;
-          mobileArmedTarget = null;
-          if (deleteSelectedBtn) deleteSelectedBtn.disabled = true;
-        }
-      }
       syncLayerButtonsUI();
-      rebuildVisiblePriceLines();
-      renderDrawings();
-      renderDrawingsList();
       updateStatusText();
     });
   });
@@ -1198,11 +1189,11 @@ function initApp() {
     const rawShapes = Array.isArray(data?.shapes) ? data.shapes : [];
     const lines = rawLines.map(item => {
       const layers = normalizeItemLayers(item);
-      return { ...item, interval: item.interval || intv, layers, layer: layers[0] || 'base' };
+      return { ...item, interval: item.interval || intv, layers, layer: layers[0] };
     });
     const shapes = rawShapes.map(s => {
       const layers = normalizeItemLayers(s);
-      const layer = layers[0] || 'base';
+      const layer = layers[0];
       const base = { ...s, interval: s.interval || intv, layers, layer };
       if (s?.type === 'box') {
         return { ...base, showMidLine: s.showMidLine !== false, showMidPrice: Boolean(s.showMidPrice) };
@@ -1247,7 +1238,7 @@ function initApp() {
   function createSolidPriceLine(item, isHighlighted = false) {
     const baseWidth = Math.max(1, Math.min(6, Number(item.lineWidth) || 2));
     const layers = normalizeItemLayers(item);
-    const lTag = layers.length ? `[${layers.map(k => LAYER_LABELS[k]).join('·')}]` : '';
+    const lTag = layers.length === LAYER_KEYS.length ? '[全]' : `[${layers.map(k => LAYER_LABELS[k]).join('·')}]`;
     return candleSeries.createPriceLine({
       price: item.price,
       color: item.color || '#2962ff',
@@ -3227,7 +3218,7 @@ function initApp() {
       const isHighlighted = isSameShapeOrLine(selectedTarget, target) || isSameShapeOrLine(hoveredTarget, target);
       const baseWidth = Math.max(1, Math.min(6, Number(item.lineWidth) || 2));
       const layers = normalizeItemLayers(item);
-      const lTag = layers.length ? `[${layers.map(k => LAYER_LABELS[k]).join('·')}]` : '';
+      const lTag = layers.length === LAYER_KEYS.length ? '[全]' : `[${layers.map(k => LAYER_LABELS[k]).join('·')}]`;
       pl.applyOptions({
         price: item.price, color: item.color || '#2962ff',
         lineWidth: isHighlighted ? Math.min(6, baseWidth + 1.5) : baseWidth,
@@ -3808,13 +3799,23 @@ function initApp() {
         chip.type = 'button';
         chip.className = `draw-layer-chip ${itemLayers.includes(lk) ? 'active' : ''}`;
         chip.textContent = LAYER_LABELS[lk];
-        chip.title = `切換歸屬至${LAYER_LABELS[lk]}畫面（同一個時段內可重疊）`;
+        chip.title = `切換歸屬至${LAYER_LABELS[lk]}畫面（可多選 1~5 種）`;
         chip.onclick = async e => {
           e.stopPropagation();
           await toggleItemLayerAssignment(entry.target.kind, entry.target.index, lk);
         };
         layersBox.appendChild(chip);
       });
+      const allChip = document.createElement('button');
+      allChip.type = 'button';
+      allChip.className = `draw-layer-chip ${itemLayers.length === LAYER_KEYS.length ? 'active' : ''}`;
+      allChip.textContent = '全';
+      allChip.title = '全部 5 種畫面皆顯現';
+      allChip.onclick = async e => {
+        e.stopPropagation();
+        await setItemAllLayers(entry.target.kind, entry.target.index);
+      };
+      layersBox.appendChild(allChip);
 
       const delBtn = document.createElement('button'); delBtn.className = 'item-del-btn'; delBtn.textContent = '刪除';
       delBtn.onclick = async e => { e.stopPropagation(); await deleteTarget(entry.target); };
@@ -3856,7 +3857,8 @@ function initApp() {
     const totalCount = visibleLinesCount + visibleShapesCount;
     if (isDrawMode) {
       const toolName = drawToolSelect.options[drawToolSelect.selectedIndex]?.text || '';
-      const draftText = draftAssignLayers.size ? LAYER_KEYS.filter(k => draftAssignLayers.has(k)).map(k => LAYER_LABELS[k]).join('+') : '預設';
+      const draftKeys = LAYER_KEYS.filter(k => draftAssignLayers.has(k));
+      const draftText = draftKeys.length === LAYER_KEYS.length ? '全' : (draftKeys.map(k => LAYER_LABELS[k]).join('+') || '預設');
       statusBadge.style.color = '#ffeb3b';
       statusBadge.textContent = pendingPoint
         ? `✏️ [${tfName}/${draftText}] ${toolName}：請點第 2 點 (ESC取消)`
@@ -3893,7 +3895,7 @@ function initApp() {
       ? ` <span style="color:${activeSnapLabel ? '#ffeb3b' : '#90caf9'}">游標:${activeCursorPrice}</span>`
       : '';
     const renderOhlcItem = (key, label, val) => activeSnapLabel === key
-      ? `<strong style="color:#ffeb3b">${label}:${val}(★)</strong>`
+      ? `<strong style="color:#ffeb3b">${label}:${val}(吸附)</strong>`
       : `<span style="color:${clr}">${label}:${val}</span>`;
     const ohlcHtml = [
       renderOhlcItem('開', '開', bar.open),
@@ -3908,7 +3910,7 @@ function initApp() {
     const bbHtml = toggleBb.checked && info?.bb
       ? ` <span style="color:#2962ff">BB上:${info.bb.up}</span> <span style="color:#ef5350">中:${info.bb.mid}</span> <span style="color:#2962ff">下:${info.bb.low}</span>`
       : '';
-    const metricsHtml = `  <span style="color:#cfd8dc">實體:${m.bodyPct}  影線比:${m.shadowRatio}  高低差%:${m.rangePct}  上下影:${m.upperLowerShadowRatio}</span>`;
+    const metricsHtml = `  <span style="color:#cfd8dc">實體:${m.bodyPct}  影線比:${m.shadowRatio}  振幅:${m.rangePct}  上下影:${m.upperLowerShadowRatio}</span>`;
     ohlcLegend.innerHTML = `<strong style="color:#fff">${currentName}</strong> (${currentSymbol}) <span style="color:#9598a1">${fmtTime(bar.time)}</span>${cursorHtml} ${ohlcHtml}${metricsHtml}${maHtml}${bbHtml}`;
 
     const volClr = getVolColor(bar);
@@ -4177,11 +4179,7 @@ function initApp() {
   drawBtn.onclick = () => {
     if (isDrawMode) { exitDrawMode('✏️ 已取消畫圖模式'); return; }
     isDrawMode = true; pendingPoint = null; hoverPoint = null;
-    if (activeLayers.size <= 1) syncDraftToSingleScreenFromActive();
-    else if (draftAssignLayers.size !== 1) {
-      draftAssignLayers.clear();
-      draftAssignLayers.add(getActiveLayerFilterList()[0]);
-    }
+    syncDraftToCurrentView();
     syncLayerButtonsUI();
     drawBtn.classList.add('active'); drawBtn.textContent = '⏹️ 取消畫圖';
     updateStatusText();
