@@ -1147,63 +1147,55 @@ function initApp() {
     syncLayerButtonsUI();
   }
 
+  // ===== 每個時段（60m / 1d / 1wk / 1mo）各自獨立儲存與讀取繪圖 =====
   const getDrawDocRef = (sym = currentSymbol, intv = currentInterval) =>
     db.collection('chart_drawings').doc(`${encodeURIComponent(sym)}__${intv}`);
 
   const normalizeRawDrawings = (data, intv) => {
     const rawLines = Array.isArray(data?.lines) ? data.lines : [];
     const rawShapes = Array.isArray(data?.shapes) ? data.shapes : [];
-    const lines = rawLines
-      .filter(item => !item.interval || item.interval === intv)
-      .map(item => {
-        const layers = normalizeItemLayers(item);
-        return { ...item, layers, layer: layers[0] || 'base' };
-      });
-    const shapes = rawShapes
-      .filter(item => !item.interval || item.interval === intv)
-      .map(s => {
-        const layers = normalizeItemLayers(s);
-        const layer = layers[0] || 'base';
-        if (s?.type === 'box') {
-          return { ...s, layers, layer, showMidLine: s.showMidLine !== false, showMidPrice: Boolean(s.showMidPrice) };
-        }
-        if (s?.type === 'rect') {
-          const ratios = Array.isArray(s.ratios) && s.ratios.length ? s.ratios : getRatios();
-          const cfgs = Array.isArray(s.ratioConfigs) ? s.ratioConfigs : [];
-          return {
-            ...s,
-            layers,
-            layer,
-            p1LabelHidden: s.p1LabelHidden !== undefined ? Boolean(s.p1LabelHidden) : true,
-            p2LabelHidden: s.p2LabelHidden !== undefined ? Boolean(s.p2LabelHidden) : true,
-            ratioConfigs: ratios.map((_, idx) => ({
-              showLine: cfgs[idx]?.showLine !== false,
-              showLabel: Boolean(cfgs[idx]?.showLabel),
-              labelPos: cfgs[idx]?.labelPos ? { ...cfgs[idx].labelPos } : null
-            }))
-          };
-        }
-        if (s?.type === 'trend' || s?.type === 'ray') {
-          return {
-            ...s,
-            layers,
-            layer,
-            p1LabelHidden: s.p1LabelHidden !== undefined ? Boolean(s.p1LabelHidden) : true,
-            p2LabelHidden: s.p2LabelHidden !== undefined ? Boolean(s.p2LabelHidden) : true
-          };
-        }
-        if (s?.type === 'measure') {
-          return {
-            ...s,
-            layers,
-            layer,
-            p1LabelHidden: s.p1LabelHidden !== undefined ? Boolean(s.p1LabelHidden) : true,
-            p2LabelHidden: s.p2LabelHidden !== undefined ? Boolean(s.p2LabelHidden) : true,
-            labelHidden: Boolean(s.labelHidden)
-          };
-        }
-        return { ...s, layers, layer };
-      });
+    const lines = rawLines.map(item => {
+      const layers = normalizeItemLayers(item);
+      return { ...item, interval: item.interval || intv, layers, layer: layers[0] || 'base' };
+    });
+    const shapes = rawShapes.map(s => {
+      const layers = normalizeItemLayers(s);
+      const layer = layers[0] || 'base';
+      const base = { ...s, interval: s.interval || intv, layers, layer };
+      if (s?.type === 'box') {
+        return { ...base, showMidLine: s.showMidLine !== false, showMidPrice: Boolean(s.showMidPrice) };
+      }
+      if (s?.type === 'rect') {
+        const ratios = Array.isArray(s.ratios) && s.ratios.length ? s.ratios : getRatios();
+        const cfgs = Array.isArray(s.ratioConfigs) ? s.ratioConfigs : [];
+        return {
+          ...base,
+          p1LabelHidden: s.p1LabelHidden !== undefined ? Boolean(s.p1LabelHidden) : true,
+          p2LabelHidden: s.p2LabelHidden !== undefined ? Boolean(s.p2LabelHidden) : true,
+          ratioConfigs: ratios.map((_, idx) => ({
+            showLine: cfgs[idx]?.showLine !== false,
+            showLabel: Boolean(cfgs[idx]?.showLabel),
+            labelPos: cfgs[idx]?.labelPos ? { ...cfgs[idx].labelPos } : null
+          }))
+        };
+      }
+      if (s?.type === 'trend' || s?.type === 'ray') {
+        return {
+          ...base,
+          p1LabelHidden: s.p1LabelHidden !== undefined ? Boolean(s.p1LabelHidden) : true,
+          p2LabelHidden: s.p2LabelHidden !== undefined ? Boolean(s.p2LabelHidden) : true
+        };
+      }
+      if (s?.type === 'measure') {
+        return {
+          ...base,
+          p1LabelHidden: s.p1LabelHidden !== undefined ? Boolean(s.p1LabelHidden) : true,
+          p2LabelHidden: s.p2LabelHidden !== undefined ? Boolean(s.p2LabelHidden) : true,
+          labelHidden: Boolean(s.labelHidden)
+        };
+      }
+      return base;
+    });
     const markerLabels = (data?.markerLabels && typeof data.markerLabels === 'object')
       ? JSON.parse(JSON.stringify(data.markerLabels))
       : {};
@@ -3067,7 +3059,7 @@ function initApp() {
     drawCtx.restore();
   }
 
-  // ===== 主圖下方扣抵位置三角形 =====
+  // ===== 主圖下方扣抵位置三角形（固定跟著畫面最新一根 K 棒，不隨游標移動）=====
   function drawDeductionTriangles() {
     if (!toggleDeduct?.checked || !lastCandles.length) return;
     const plotW = chartContainer.clientWidth - getPriceScaleWidth();
@@ -3075,9 +3067,7 @@ function initApp() {
     if (plotW <= 20 || plotH <= 20) return;
 
     const ts = chart.timeScale();
-    const refIdx = keyboardBarIndex >= 0
-      ? Math.min(lastCandles.length - 1, keyboardBarIndex)
-      : lastCandles.length - 1;
+    const refIdx = lastCandles.length - 1;
 
     const periods = [3, 6, 18, 60, 120, 240];
     const groupsByIdx = new Map();
@@ -3706,7 +3696,8 @@ function initApp() {
       const s = cloudShapes[selectedTarget.index];
       selText = ` | 已選:${SHAPE_LABELS[s?.type] || '圖形'}#${selectedTarget.index + 1}`;
     }
-    statusBadge.textContent = `✅ ${currentName} [${TF_NAMES[currentInterval] || currentInterval}] | 畫面:${viewDesc} | 歸屬:${assignDesc} | 線${visibleLinesCount}/形${visibleShapesCount}${selText}`;
+    const drawHint = isDrawMode ? ' | ✏️ 連續畫線中(再按取消)' : '';
+    statusBadge.textContent = `✅ ${currentName} [${TF_NAMES[currentInterval] || currentInterval}] | 畫面:${viewDesc} | 歸屬:${assignDesc} | 線${visibleLinesCount}/形${visibleShapesCount}${selText}${drawHint}`;
   }
 
   const SHAPE_LABELS = {
@@ -3958,14 +3949,18 @@ function initApp() {
     if (tool === 'hline') {
       pushUndoSnapshot();
       await docRef.set({ interval: currentInterval, lines: firebase.firestore.FieldValue.arrayUnion({ price: snapped.price, color, lineWidth, interval: currentInterval, ...layerPayload }) }, { merge: true });
-      isDrawMode = false; pendingPoint = null; hoverPoint = null; drawBtn.classList.remove('active'); drawBtn.textContent = '➕ 畫圖';
-      updateStatusText(); return;
+      pendingPoint = null; hoverPoint = null;
+      statusBadge.textContent = `✏️ 已建立水平切線 @ ${snapped.price}（連續畫線中，再按「取消畫圖」結束）`;
+      renderDrawings();
+      return;
     }
     if (tool === 'vline') {
       pushUndoSnapshot();
       await docRef.set({ interval: currentInterval, shapes: firebase.firestore.FieldValue.arrayUnion({ id: Date.now(), interval: currentInterval, ...layerPayload, type: 'vline', p1: { logical: snapped.logical, time: snapped.time, price: snapped.price }, color, lineWidth }) }, { merge: true });
-      isDrawMode = false; pendingPoint = null; hoverPoint = null; drawBtn.classList.remove('active'); drawBtn.textContent = '➕ 畫圖';
-      updateStatusText(); return;
+      pendingPoint = null; hoverPoint = null;
+      statusBadge.textContent = `✏️ 已建立垂直切線（連續畫線中，再按「取消畫圖」結束）`;
+      renderDrawings();
+      return;
     }
     if (!pendingPoint) {
       pendingPoint = { logical: snapped.logical, time: snapped.time, price: snapped.price };
@@ -3974,7 +3969,7 @@ function initApp() {
       renderDrawings(); return;
     }
     const p1 = pendingPoint, p2 = { logical: snapped.logical, time: snapped.time, price: snapped.price };
-    isDrawMode = false; pendingPoint = null; hoverPoint = null; drawBtn.classList.remove('active'); drawBtn.textContent = '➕ 畫圖'; renderDrawings();
+    pendingPoint = null; hoverPoint = null; renderDrawings();
     if (tool === 'textBox') { openCreateNoteModal(p1, p2); return; }
 
     pushUndoSnapshot();
@@ -3987,7 +3982,7 @@ function initApp() {
     else if (tool === 'trend' || tool === 'ray') { shapeData.p1LabelHidden = true; shapeData.p2LabelHidden = true; }
     else if (tool === 'measure') { shapeData.labelHidden = false; shapeData.p1LabelHidden = true; shapeData.p2LabelHidden = true; }
     await docRef.set({ interval: currentInterval, shapes: firebase.firestore.FieldValue.arrayUnion(shapeData) }, { merge: true });
-    updateStatusText();
+    statusBadge.textContent = `✏️ 已建立${SHAPE_LABELS[tool]}（連續畫線中，再按「取消畫圖」結束）`;
   });
 
   drawBtn.onclick = () => {
@@ -3999,8 +3994,8 @@ function initApp() {
       const assignNames = LAYER_KEYS.filter(k => draftAssignLayers.has(k));
       const assignDesc = assignNames.length ? assignNames.map(k => LAYER_LABELS[k]).join('+') : '預設(全不選)';
       statusBadge.textContent = (tool === 'hline' || tool === 'vline')
-        ? `✏️ 歸屬[${assignDesc}] 點擊圖表建立${SHAPE_LABELS[tool]}`
-        : `✏️ 歸屬[${assignDesc}] [${SHAPE_LABELS[tool]}] 請點選第 1 點`;
+        ? `✏️ 歸屬[${assignDesc}] 連續點擊建立${SHAPE_LABELS[tool]}（再按取消）`
+        : `✏️ 歸屬[${assignDesc}] [${SHAPE_LABELS[tool]}] 連續畫線中，請點選第 1 點`;
     } else updateStatusText();
     renderDrawings();
   };
