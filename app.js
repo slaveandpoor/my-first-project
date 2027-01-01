@@ -3908,9 +3908,9 @@ function initApp() {
     const bbHtml = toggleBb.checked && info?.bb
       ? ` <span style="color:#2962ff">BB上:${info.bb.up}</span> <span style="color:#ef5350">中:${info.bb.mid}</span> <span style="color:#2962ff">下:${info.bb.low}</span>`
       : '';
-    const metricsHtml = `<br><span style="color:#cfd8dc">實體:${m.bodyPct}  影線比:${m.shadowRatio}  高低差比:${m.rangePct}  上下影:${m.upperLowerShadowRatio}</span>`;
-    ohlcLegend.innerHTML = `<strong style="color:#fff">${currentName}</strong> (${currentSymbol}) <span style="color:#9598a1">${fmtTime(bar.time)}</span>${cursorHtml} ${ohlcHtml}${maHtml}${bbHtml}${metricsHtml}`;
-
+    const metricsHtml = `  <span style="color:#cfd8dc">實體:${m.bodyPct}  影線比:${m.shadowRatio}  高低差:${m.rangePct}  上下影:${m.upperLowerShadowRatio}</span>`;
+    ohlcLegend.innerHTML = `<strong style="color:#fff">${currentName}</strong> (${currentSymbol}) <span style="color:#9598a1">${fmtTime(bar.time)}</span>${cursorHtml} ${ohlcHtml}${metricsHtml}${maHtml}${bbHtml}`;
+    
     const volClr = getVolColor(bar);
     const volMaHtml = info
       ? '  ' + VOL_MA_CONFIG.map(c => info.volMa[c.period] != null ? `<span style="color:${c.color}">${c.label}:${info.volMa[c.period]}</span>` : '').filter(Boolean).join(' ')
