@@ -1125,7 +1125,6 @@ function initApp() {
   let isPaneResizing = false;
   let customPaneHeights = null;
   let activeSnapLabel = '';
-  let activeCursorPrice = null;
   let mobileVerticalPanState = null;
   let desktopVerticalPanState = null;
   let mainScaleMargins = { top: 0.14, bottom: 0.08 };
@@ -1842,7 +1841,6 @@ function initApp() {
       applyDefaultVisibleRange(lastCandles);
       keyboardBarIndex = lastCandles.length - 1;
       activeSnapLabel = '';
-      activeCursorPrice = null;
       updateLegends(lastCandles.at(-1));
       updateSubLegend(lastCandles.at(-1).time);
     }
@@ -2081,18 +2079,10 @@ function initApp() {
     return String(time ?? '');
   }
 
-  // 紅K(收>開)紅色、綠K(收<開)綠色，上下引線與邊框不變白，除非開盤價等於收盤價
   const candleSeries = chart.addCandlestickSeries({
-    upColor: COLOR_UP,
-    downColor: COLOR_DOWN,
-    borderUpColor: COLOR_UP,
-    borderDownColor: COLOR_DOWN,
-    borderColor: COLOR_FLAT,
-    wickUpColor: COLOR_UP,
-    wickDownColor: COLOR_DOWN,
-    wickColor: COLOR_FLAT,
-    lastValueVisible: false,
-    priceLineVisible: false
+    upColor: COLOR_UP, downColor: COLOR_DOWN, borderUpColor: COLOR_UP, borderDownColor: COLOR_DOWN,
+    borderColor: COLOR_FLAT, wickUpColor: COLOR_UP, wickDownColor: COLOR_DOWN, wickColor: COLOR_FLAT,
+    lastValueVisible: false, priceLineVisible: false
   });
   const volumeSeries = volChart.addHistogramSeries({ priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false });
   const kdKSeries = subChart.addLineSeries({ color: '#ffeb3b', lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false });
@@ -2140,7 +2130,7 @@ function initApp() {
     });
   });
 
-  // ===== 游標靠近開/高/低/收自動定位 =====
+  // ===== 游標靠近開/高/低/收自動黏貼 =====
   function resolveSnappedPoint(point, time) {
     if (!point || !lastCandles.length) return null;
     const ts = chart.timeScale();
@@ -2157,7 +2147,7 @@ function initApp() {
     let snappedPrice = Number(Number(rawPrice).toFixed(2));
     let snapLabel = '';
 
-    const snapPxTol = isMobile() ? 18 : 14;
+    const snapPxTol = isMobile() ? 18 : 13;
     let best = null, bestDist = Infinity;
     const checkIndices = [];
     if (idx >= 0 && idx < lastCandles.length) {
@@ -2211,7 +2201,7 @@ function initApp() {
       return { price: fallback, label: '' };
     }
 
-    const snapPxTol = isMobile() ? 18 : 14;
+    const snapPxTol = isMobile() ? 18 : 13;
     let best = null;
     let bestDist = Infinity;
 
@@ -2426,11 +2416,10 @@ function initApp() {
     }
     syncingCross = false;
     activeSnapLabel = '收';
-    activeCursorPrice = bar.close;
     updateLegends(bar); updateSubLegend(bar.time);
     scheduleRenderDrawings();
     if (isDrawMode && pendingPoint) {
-      hoverPoint = { logical: clamped, time: bar.time, price: bar.close, snapLabel: '收' };
+      hoverPoint = { logical: clamped, time: bar.time, price: bar.close };
       renderDrawings();
     }
   }
@@ -3380,9 +3369,8 @@ function initApp() {
       renderDrawings();
     }
 
-    if (snappedLabel !== activeSnapLabel || activeCursorPrice !== pt.price) {
+    if (snappedLabel !== activeSnapLabel) {
       activeSnapLabel = snappedLabel;
-      activeCursorPrice = pt.price;
       const bar = lastCandles[keyboardBarIndex >= 0 ? keyboardBarIndex : lastCandles.length - 1];
       if (bar) updateLegends(bar);
     }
@@ -3741,74 +3729,82 @@ function initApp() {
 
   colorSelect.onchange = async () => { customColorInput.value = colorSelect.value; if (selectedTarget) await updateSelectedStyleInCloud(getActiveColor(), getActiveLineWidth()); };
   customColorInput.oninput = async () => { if (selectedTarget) await updateSelectedStyleInCloud(getActiveColor(), getActiveLineWidth()); };
-  if (lineWidthSelect) {
-    lineWidthSelect.onchange = async () => {
-      const w = getActiveLineWidth();
-      if (selectedTarget) await updateSelectedStyleInCloud(getActiveColor(), w);
-      else if (isDrawMode && pendingPoint) renderDrawings();
-    };
-  }
+  if (lineWidthSelect) lineWidthSelect.onchange = async () => { if (selectedTarget) await updateSelectedStyleInCloud(getActiveColor(), getActiveLineWidth()); };
+
   rectRatiosInput.addEventListener('keydown', async e => {
     if (e.key === 'Enter') {
       e.preventDefault();
-      const ratios = getRatios();
       if (selectedTarget?.kind === 'shape' && cloudShapes[selectedTarget.index]?.type === 'rect') {
-        await updateSelectedStyleInCloud(getActiveColor(), getActiveLineWidth(), ratios);
-        statusBadge.style.color = '#90caf9'; statusBadge.textContent = `✅ 已更新四方形倍數：${ratios.join(', ')}`;
+        await updateSelectedStyleInCloud(getActiveColor(), getActiveLineWidth(), getRatios());
+        statusBadge.style.color = '#4caf50'; statusBadge.textContent = '✅ 已更新選取四方形倍數';
       }
     }
   });
 
   function renderDrawingsList() {
     drawingsListEl.innerHTML = '';
-    const items = [];
+    const checkedKeys = new Set();
+    drawingsListEl.querySelectorAll('input[type="checkbox"]:checked').forEach(cb => checkedKeys.add(cb.dataset.key));
+
+    const typeNames = {
+      hline: '水平切線', vline: '垂直切線', trend: '兩點切線', ray: '兩點雙向延長切線',
+      ellipse: '橢圓形', rect: '四方形(倍數)', box: '四方形(1/2價)', measure: '起終點百分比/差值', textBox: '文字數字註記框'
+    };
+
+    const entries = [];
     cloudLines.forEach((l, idx) => {
       if (!isItemVisibleInCurrentView(l)) return;
-      items.push({ kind: 'line', index: idx, color: l.color || '#2962ff', layers: normalizeItemLayers(l), text: `${getItemLayerBadgeText(l)}水平切線 @ ${l.price}` });
+      entries.push({ key: `line:${idx}`, target: { kind: 'line', index: idx }, color: l.color || '#2962ff', label: `${getItemLayerBadgeText(l)}水平切線 @ ${l.price}`, item: l });
     });
     cloudShapes.forEach((s, idx) => {
       if (!isItemVisibleInCurrentView(s)) return;
-      const tMap = { vline: '垂直切線', trend: '兩點切線', ray: '雙向延長切線', ellipse: '橢圓形', rect: '四方形(倍數)', box: '四方形(1/2價)', measure: '起終點量測', textBox: `註記: ${(s.text || '').replace(/\n/g, ' ')}` };
-      items.push({ kind: 'shape', index: idx, color: s.color || '#2962ff', layers: normalizeItemLayers(s), text: `${getItemLayerBadgeText(s)}${tMap[s.type] || s.type} #${idx + 1}` });
+      const badge = getItemLayerBadgeText(s);
+      const label = s.type === 'textBox'
+        ? `${badge}註記: ${(s.text || '').replace(/\n/g, ' ').slice(0, 12)}`
+        : (s.type === 'vline' ? `${badge}垂直切線 @ ${s.p1?.time ? formatMmDd(s.p1.time) : Math.round(s.p1?.logical ?? 0)}` : `${badge}${typeNames[s.type] || s.type} @ ${s.p1?.price ?? ''}`);
+      entries.push({ key: `shape:${idx}`, target: { kind: 'shape', index: idx }, color: s.color || '#2962ff', label, item: s });
     });
-    if (!items.length) {
-      drawingsListEl.innerHTML = `<div style="color:#9598a1; font-size:12px; padding:10px; text-align:center;">目前${getActiveLayerFilterList().length ? `[${getActiveLayerFilterList().map(k => LAYER_LABELS[k]).join('·')}]` : '[預設]'}畫面尚無繪圖</div>`;
+
+    if (!entries.length) {
+      const filterText = activeLayers.size ? `（${getActiveLayerFilterList().map(k => LAYER_LABELS[k]).join('·')}畫面）` : '（預設畫面）';
+      drawingsListEl.innerHTML = `<div style="color:#9598a1; font-size:12px; padding:8px; text-align:center;">${filterText}尚無繪圖</div>`;
       return;
     }
-    items.forEach(item => {
-      const row = document.createElement('div');
-      row.className = 'draw-item' + (isSameShapeOrLine(selectedTarget, item) ? ' selected' : '');
-      const chk = document.createElement('input'); chk.type = 'checkbox'; chk.dataset.kind = item.kind; chk.dataset.index = item.index; chk.onclick = e => e.stopPropagation();
-      const info = document.createElement('div'); info.className = 'draw-item-info';
-      const dot = document.createElement('span'); dot.className = 'color-dot'; dot.style.background = item.color;
-      const txt = document.createElement('span'); txt.textContent = item.text;
-      info.append(dot, txt);
 
-      const layerBox = document.createElement('div');
-      layerBox.className = 'draw-item-layers';
-      LAYER_KEYS.forEach(k => {
+    entries.forEach(entry => {
+      const div = document.createElement('div');
+      div.className = `draw-item ${isSameShapeOrLine(selectedTarget, entry.target) ? 'selected' : ''}`;
+      const chk = document.createElement('input'); chk.type = 'checkbox'; chk.dataset.key = entry.key; chk.checked = checkedKeys.has(entry.key);
+      chk.onclick = e => e.stopPropagation();
+
+      const info = document.createElement('div'); info.className = 'draw-item-info';
+      const dot = document.createElement('span'); dot.className = 'color-dot'; dot.style.background = entry.color;
+      const textSpan = document.createElement('span'); textSpan.textContent = entry.label;
+      info.append(dot, textSpan);
+
+      const layersBox = document.createElement('div'); layersBox.className = 'draw-item-layers';
+      const itemLayers = normalizeItemLayers(entry.item);
+      LAYER_KEYS.forEach(lk => {
         const chip = document.createElement('button');
         chip.type = 'button';
-        chip.className = 'draw-layer-chip' + (item.layers.includes(k) ? ' active' : '');
-        chip.textContent = LAYER_LABELS[k];
-        chip.title = `切換歸屬至${LAYER_LABELS[k]}畫面`;
+        chip.className = `draw-layer-chip ${itemLayers.includes(lk) ? 'active' : ''}`;
+        chip.textContent = LAYER_LABELS[lk];
+        chip.title = `切換歸屬至${LAYER_LABELS[lk]}畫面（同一個時段內可重疊）`;
         chip.onclick = async e => {
           e.stopPropagation();
-          await toggleItemLayerAssignment(item.kind, item.index, k);
+          await toggleItemLayerAssignment(entry.target.kind, entry.target.index, lk);
         };
-        layerBox.appendChild(chip);
+        layersBox.appendChild(chip);
       });
 
       const delBtn = document.createElement('button'); delBtn.className = 'item-del-btn'; delBtn.textContent = '刪除';
-      delBtn.onclick = async e => { e.stopPropagation(); await deleteTarget({ kind: item.kind, index: item.index }); };
-      row.append(chk, info, layerBox, delBtn);
-      row.onclick = () => {
-        setSelectedTarget({ kind: item.kind, index: item.index });
-        if (item.kind === 'line') chart.panToPrice?.(cloudLines[item.index].price);
-      };
-      row.onmouseenter = () => { hoveredTarget = { kind: item.kind, index: item.index }; syncPriceLinesStyle(); renderDrawings(); };
-      row.onmouseleave = () => { hoveredTarget = null; syncPriceLinesStyle(); renderDrawings(); };
-      drawingsListEl.appendChild(row);
+      delBtn.onclick = async e => { e.stopPropagation(); await deleteTarget(entry.target); };
+
+      div.append(chk, info, layersBox, delBtn);
+      div.onclick = () => { setSelectedTarget(entry.target); syncPriceLinesStyle(); renderDrawings(); };
+      div.onmouseenter = () => { hoveredTarget = entry.target; syncPriceLinesStyle(); renderDrawings(); };
+      div.onmouseleave = () => { hoveredTarget = null; syncPriceLinesStyle(); renderDrawings(); };
+      drawingsListEl.appendChild(div);
     });
   }
 
@@ -3819,473 +3815,447 @@ function initApp() {
     const checked = [...drawingsListEl.querySelectorAll('input[type="checkbox"]:checked')];
     if (!checked.length) return;
     pushUndoSnapshot();
-    const lineDel = new Set(), shapeDel = new Set();
-    checked.forEach(c => { if (c.dataset.kind === 'line') lineDel.add(Number(c.dataset.index)); else shapeDel.add(Number(c.dataset.index)); });
-    cloudLines = cloudLines.filter((_, i) => !lineDel.has(i));
-    cloudShapes = cloudShapes.filter((_, i) => !shapeDel.has(i));
+    const delLineIdx = new Set(), delShapeIdx = new Set();
+    checked.forEach(cb => {
+      const [kind, idxStr] = cb.dataset.key.split(':');
+      const idx = Number(idxStr);
+      if (kind === 'line') delLineIdx.add(idx);
+      if (kind === 'shape') delShapeIdx.add(idx);
+    });
+    cloudLines = cloudLines.filter((_, i) => !delLineIdx.has(i));
+    cloudShapes = cloudShapes.filter((_, i) => !delShapeIdx.has(i));
     selectedTarget = null; hoveredTarget = null; if (deleteSelectedBtn) deleteSelectedBtn.disabled = true;
     rebuildVisiblePriceLines(); renderDrawings(); renderDrawingsList(); updateStatusText();
     await persistCurrentDrawingsAndLabels();
   };
 
-  function fmtTime(t) {
-    const sec = toUnixSec(t);
-    if (sec != null) {
-      const d = new Date(sec * 1000);
-      const base = `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
-      return currentInterval === '60m' ? `${base} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : base;
+  function updateStatusText() {
+    const tfName = TF_NAMES[currentInterval] || currentInterval;
+    const screenText = activeLayers.size ? getActiveLayerFilterList().map(k => LAYER_LABELS[k]).join('+') : '預設';
+    const visibleLinesCount = cloudLines.filter(isItemVisibleInCurrentView).length;
+    const visibleShapesCount = cloudShapes.filter(isItemVisibleInCurrentView).length;
+    const totalCount = visibleLinesCount + visibleShapesCount;
+    if (isDrawMode) {
+      const toolName = drawToolSelect.options[drawToolSelect.selectedIndex]?.text || '';
+      const draftText = draftAssignLayers.size ? LAYER_KEYS.filter(k => draftAssignLayers.has(k)).map(k => LAYER_LABELS[k]).join('+') : '預設';
+      statusBadge.style.color = '#ffeb3b';
+      statusBadge.textContent = pendingPoint
+        ? `✏️ [${tfName}/${draftText}] ${toolName}：請點第 2 點 (ESC取消)`
+        : `✏️ [${tfName}/${draftText}] ${toolName}：請點第 1 點 (ESC取消)`;
+    } else if (selectedTarget) {
+      const selName = selectedTarget.kind === 'marker'
+        ? `標籤(${selectedTarget.markerKey})`
+        : `${selectedTarget.kind === 'line' ? '水平線' : '圖形'}#${selectedTarget.index + 1}`;
+      statusBadge.style.color = '#64b5f6';
+      statusBadge.textContent = `✅ [${tfName}/${screenText}] 已選取 ${selName}（右鍵/Del刪除）`;
+    } else {
+      statusBadge.style.color = '#4caf50';
+      statusBadge.textContent = `☁️ [${tfName}/${screenText}] ${currentName} (${totalCount})`;
     }
-    return String(t);
+  }
+
+  function fmtTime(t) {
+    if (typeof t === 'number') {
+      const d = new Date(t * 1000);
+      const pad = n => String(n).padStart(2, '0');
+      return currentInterval === '60m'
+        ? `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+        : `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
+    }
+    return t?.year ? `${t.year}/${t.month}/${t.day}` : String(t);
   }
 
   function updateLegends(bar) {
     if (!bar) return;
-    const c = getCandleColor(bar);
     const info = indicators?.byTime.get(bar.time);
+    const clr = getCandleColor(bar);
     const m = calcCandleMetrics(bar);
-    const cursorVal = activeCursorPrice != null ? activeCursorPrice : bar.close;
-    const snapBadge = activeSnapLabel
-      ? `  <span style="background:#2962ff;color:#fff;padding:0 5px;border-radius:3px;font-weight:700;">🧲 吸附:${activeSnapLabel}</span>`
+    const snapHtml = activeSnapLabel ? `  <strong style="color:#ffeb3b">🧲吸附:${activeSnapLabel}</strong>` : '';
+    const maHtml = toggleMa.checked && info
+      ? '<br>' + MA_CONFIG.map(c => info.ma[c.period] != null ? `<span style="color:${c.color}">${c.label}:${info.ma[c.period]}</span>` : '').filter(Boolean).join(' ')
       : '';
-    let html = `<strong>${currentName}</strong> (${currentSymbol}) <span style="color:#9598a1">${fmtTime(bar.time)}</span>  ` +
-      `<span style="color:#00e5ff;font-weight:700;">游標:${cursorVal}</span>${snapBadge}  ` +
-      `開<span style="color:${c}">${bar.open}</span> 高<span style="color:${c}">${bar.high}</span> 低<span style="color:${c}">${bar.low}</span> 收<span style="color:${c}">${bar.close}</span> ` +
-      `<span style="color:#ffd54f">實:${m.bodyPct}</span> <span style="color:#90caf9">影:${m.shadowRatio}</span> <span style="color:#ce93d8">幅:${m.rangePct}</span> <span style="color:#80cbc4">上/下:${m.upperLowerShadowRatio}</span>`;
-    if (toggleMa.checked && info) {
-      html += '<br>' + MA_CONFIG.map(cfg => `<span style="color:${cfg.color}">${cfg.label}:${info.ma[cfg.period] ?? '--'}</span>`).join(' ');
-    }
-    if (toggleBb.checked && info?.bb) {
-      html += `<br><span style="color:#64b5f6">BB上:${info.bb.up}</span> <span style="color:#ef5350">中:${info.bb.mid}</span> <span style="color:#64b5f6">下:${info.bb.low}</span>`;
-    }
-    ohlcLegend.innerHTML = html;
+    const bbHtml = toggleBb.checked && info?.bb
+      ? ` <span style="color:#2962ff">BB上:${info.bb.up}</span> <span style="color:#ef5350">中:${info.bb.mid}</span> <span style="color:#2962ff">下:${info.bb.low}</span>`
+      : '';
+    const metricsHtml = `<br><span style="color:#cfd8dc">實體:${m.bodyPct}  影線比:${m.shadowRatio}  振幅:${m.rangePct}  上下影:${m.upperLowerShadowRatio}</span>`;
+    ohlcLegend.innerHTML = `<strong style="color:#fff">${currentName}</strong> (${currentSymbol}) <span style="color:#9598a1">${fmtTime(bar.time)}</span>${snapHtml} ` +
+      `<span style="color:${clr}">開:${bar.open} 高:${bar.high} 低:${bar.low} 收:${bar.close}</span>${maHtml}${bbHtml}${metricsHtml}`;
 
-    const volColor = getVolColor(bar);
-    let vHtml = `量 <span style="color:${volColor}">${Number(bar.volume || 0).toLocaleString()}</span>`;
-    if (info) vHtml += '  ' + VOL_MA_CONFIG.map(cfg => `<span style="color:${cfg.color}">${cfg.label}:${info.volMa[cfg.period] ? Number(info.volMa[cfg.period]).toLocaleString() : '--'}</span>`).join(' ');
-    volLegend.innerHTML = vHtml;
+    const volClr = getVolColor(bar);
+    const volMaHtml = info
+      ? '  ' + VOL_MA_CONFIG.map(c => info.volMa[c.period] != null ? `<span style="color:${c.color}">${c.label}:${info.volMa[c.period]}</span>` : '').filter(Boolean).join(' ')
+      : '';
+    volLegend.innerHTML = `<span style="color:${volClr}">量:${bar.volume}</span>${volMaHtml}`;
   }
 
-  function applyIndicatorVisibility() {
-    const showMa = toggleMa.checked, showBb = toggleBb.checked;
-    MA_CONFIG.forEach(cfg => maLineSeries[cfg.period].applyOptions({ visible: showMa }));
-    [bbUpperSeries, bbMidSeries, bbLowerSeries].forEach(s => s.applyOptions({ visible: showBb }));
-    if (lastCandles.length) updateLegends(lastCandles.at(-1));
-  }
-  toggleMa.onchange = applyIndicatorVisibility;
-  toggleBb.onchange = applyIndicatorVisibility;
-  toggleDeduct.onchange = () => renderDrawings();
-
-  function syncCrosshair(srcChart, dstChart, series, param) {
-    if (syncingCross) return;
-    syncingCross = true;
-    try {
-      if (!param || !param.time || param.point === undefined || param.point.x < 0 || param.point.y < 0) {
-        dstChart.clearCrosshairPosition();
-      } else {
-        const val = param.seriesData?.get(series);
-        const price = val?.value ?? val?.close ?? 0;
-        dstChart.setCrosshairPosition(price, param.time, series);
-      }
-    } catch (e) {}
-    syncingCross = false;
+  function applyIndicators(candles) {
+    indicators = window.MarketAPI.computeIndicators(candles);
+    MA_CONFIG.forEach(c => maLineSeries[c.period].setData(toggleMa.checked ? indicators.maSeries[c.period] : []));
+    bbUpperSeries.setData(toggleBb.checked ? indicators.bbUpper : []);
+    bbMidSeries.setData(toggleBb.checked ? indicators.bbMid : []);
+    bbLowerSeries.setData(toggleBb.checked ? indicators.bbLower : []);
+    VOL_MA_CONFIG.forEach(c => volMaLineSeries[c.period].setData(indicators.volMaSeries[c.period]));
+    computeSubIndicators(candles, currentInterval);
   }
 
-  chart.subscribeCrosshairMove(param => {
-    syncCrosshair(chart, volChart, volumeSeries, param);
-    if (subIndicatorContainer.style.display !== 'none') {
-      const anchorSeries = currentInterval === '1mo' ? kdKSeries : (currentInterval === '1wk' ? bias18Series : macdDifSeries);
-      syncCrosshair(chart, subChart, anchorSeries, param);
-    }
+  function subscribeCloudDrawings(sym, intv) {
+    if (unsub) { unsub(); unsub = null; }
+    const docRef = getDrawDocRef(sym, intv);
+    unsub = docRef.onSnapshot(async doc => {
+      if (dragState) return;
+      const data = doc.exists ? doc.data() : {};
+      const norm = normalizeRawDrawings(data, intv);
+      cloudLines = norm.lines;
+      cloudShapes = norm.shapes;
+      markerLabelsState = { ...getDefaultMarkerLabels(), ...(norm.markerLabels || {}) };
 
-    if (param?.point && param.point.x >= 0 && param.point.y >= 0 && lastCandles.length) {
-      const snapped = resolveSnappedPoint(param.point, param.time);
-      if (snapped) {
-        const prevSnap = activeSnapLabel;
-        const prevCursor = activeCursorPrice;
-        activeSnapLabel = snapped.snapLabel || '';
-        activeCursorPrice = snapped.price;
-
-        if (snapped.snapLabel && !syncingCross) {
-          const snappedPy = candleSeries.priceToCoordinate(snapped.price);
-          if (snappedPy !== null && snappedPy !== undefined && Math.abs(param.point.y - snappedPy) > 0.5) {
-            syncingCross = true;
-            try {
-              chart.setCrosshairPosition(snapped.price, snapped.time || param.time, candleSeries);
-            } catch (e) {}
-            syncingCross = false;
-          }
-        }
-
-        const idx = snapped.time != null ? findCandleIndexByTime(snapped.time) : -1;
-        if (idx !== -1) {
-          keyboardBarIndex = idx;
-          updateLegends(lastCandles[idx]);
-          updateSubLegend(lastCandles[idx].time);
-        } else if (prevSnap !== activeSnapLabel || prevCursor !== activeCursorPrice) {
-          updateLegends(lastCandles.at(-1));
+      if (selectedTarget && selectedTarget.kind !== 'marker') {
+        const list = selectedTarget.kind === 'line' ? cloudLines : cloudShapes;
+        const targetItem = list[selectedTarget.index];
+        if (!targetItem || !isItemVisibleInCurrentView(targetItem)) {
+          selectedTarget = null;
+          if (deleteSelectedBtn) deleteSelectedBtn.disabled = true;
         }
       }
-
-      if (!dragState) {
-        const hit = hitTestWithDragMode(param.point.x, param.point.y);
-        hoveredTarget = hit ? hit.target : null;
-        chartContainer.style.cursor = isDrawMode ? 'crosshair' : (hit ? 'grab' : 'default');
-        syncPriceLinesStyle();
-        renderDrawings();
-      }
-      if (isDrawMode && pendingPoint) {
-        hoverPoint = resolveSnappedPoint(param.point, param.time) || pixelToPoint(param.point.x, param.point.y);
-        renderDrawings();
-      }
-    } else if (!dragState) {
-      activeSnapLabel = '';
-      activeCursorPrice = null;
-      hoveredTarget = null;
-      chartContainer.style.cursor = isDrawMode ? 'crosshair' : 'default';
-      syncPriceLinesStyle();
-      if (lastCandles.length) {
-        updateLegends(lastCandles.at(-1));
-        updateSubLegend(lastCandles.at(-1).time);
-      }
+      syncLayerButtonsUI();
+      syncPointsWithCandles();
+      rebuildVisiblePriceLines();
       renderDrawings();
-    }
-  });
-  volChart.subscribeCrosshairMove(param => {
-    syncCrosshair(volChart, chart, candleSeries, param);
-    if (subIndicatorContainer.style.display !== 'none') {
-      const anchorSeries = currentInterval === '1mo' ? kdKSeries : (currentInterval === '1wk' ? bias18Series : macdDifSeries);
-      syncCrosshair(volChart, subChart, anchorSeries, param);
-    }
-  });
-  subChart.subscribeCrosshairMove(param => {
-    const anchorSeries = currentInterval === '1mo' ? kdKSeries : (currentInterval === '1wk' ? bias18Series : macdDifSeries);
-    syncCrosshair(subChart, chart, candleSeries, param);
-    syncCrosshair(subChart, volChart, volumeSeries, param);
-    if (param?.time) updateSubLegend(param.time);
-  });
-
-  function syncTimeScaleRange(src, targets, range) {
-    if (!range || syncingCross) return;
-    syncingCross = true;
-    try { targets.forEach(t => t.timeScale().setVisibleLogicalRange(range)); } catch (e) {}
-    syncingCross = false;
-    scheduleRenderDrawings();
+      renderDrawingsList();
+      updateStatusText();
+    }, err => {
+      statusBadge.style.color = '#ef5350';
+      statusBadge.textContent = `❌ 雲端同步失敗: ${err.message}`;
+    });
   }
-  chart.timeScale().subscribeVisibleLogicalRangeChange(r => syncTimeScaleRange(chart, [volChart, subChart], r));
-  volChart.timeScale().subscribeVisibleLogicalRangeChange(r => syncTimeScaleRange(volChart, [chart, subChart], r));
-  subChart.timeScale().subscribeVisibleLogicalRangeChange(r => syncTimeScaleRange(subChart, [chart, volChart], r));
 
-  drawBtn.onclick = () => {
-    if (isDrawMode) { exitDrawMode('✏️ 已取消畫圖模式'); return; }
-    isDrawMode = true; pendingPoint = null; hoverPoint = null;
-    drawBtn.classList.add('active'); drawBtn.textContent = '⏹ 取消畫圖';
-    const screenKey = getSingleScreenKeyForDrawing();
-    const screenLabel = screenKey ? `[${LAYER_LABELS[screenKey]}畫面]` : '[預設畫面]';
-    const tool = drawToolSelect.value;
-    if (tool === 'hline') statusBadge.textContent = `✏️ ${screenLabel} 水平切線：點擊圖表放置（ESC 取消）`;
-    else if (tool === 'vline') statusBadge.textContent = `✏️ ${screenLabel} 垂直切線：點擊圖表放置（ESC 取消）`;
-    else if (tool === 'textBox') statusBadge.textContent = `✏️ ${screenLabel} 註記框：點第 1 點（ESC 取消）`;
-    else statusBadge.textContent = `✏️ ${screenLabel} 請點第 1 點（ESC 取消）`;
-  };
+  async function refreshLiveQuoteOnly() {
+    if (!lastCandles.length || isDrawMode || dragState) return;
+    try {
+      const res = await window.MarketAPI.fetchCandles(currentSymbol, currentInterval, true);
+      if (!res?.data?.length) return;
+      const mergedMap = new Map(lastCandles.map(c => [c.time, c]));
+      res.data.forEach(c => mergedMap.set(c.time, c));
+      const merged = Array.from(mergedMap.values()).sort((a, b) => a.time - b.time);
+      lastCandles = merged;
+      candleSeries.setData(merged);
+      volumeSeries.setData(merged.map(c => ({ time: c.time, value: c.volume, color: getVolColor(c) })));
+      deductSeries.setData(merged.map(c => ({ time: c.time, value: 0 })));
+      applyIndicators(merged);
+      syncPointsWithCandles();
+      const activeIdx = (keyboardBarIndex >= 0 && keyboardBarIndex < merged.length) ? keyboardBarIndex : merged.length - 1;
+      updateLegends(merged[activeIdx]);
+      updateSubLegend(merged[activeIdx].time);
+      renderDrawings();
+    } catch (e) {}
+  }
+
+  async function switchSymbol(rawSym, opts = {}) {
+    const clean = rawSym.trim().toUpperCase();
+    if (!clean) return;
+    if (liveTimer) { clearInterval(liveTimer); liveTimer = null; }
+    if (opts.preserveTimeRange && lastCandles.length) preservedTimeRange = captureCurrentTimeRangeSnapshot();
+    else preservedTimeRange = null;
+
+    statusBadge.style.color = '#ffeb3b';
+    statusBadge.textContent = `⏳ 載入 ${clean} (${TF_NAMES[currentInterval] || currentInterval})...`;
+    exitDrawMode();
+    selectedTarget = null; hoveredTarget = null; mobileArmedTarget = null;
+    if (deleteSelectedBtn) deleteSelectedBtn.disabled = true;
+    syncLayerButtonsUI();
+    undoStack = [];
+    markerLabelsState = getDefaultMarkerLabels();
+    lastRenderedMarkerRects = { high: null, low: null, current: null };
+
+    try {
+      const res = await window.MarketAPI.fetchCandles(clean, currentInterval, false);
+      currentSymbol = res.sym;
+      saveLastViewedState(currentSymbol, currentInterval);
+      const matchedGrp = findWatchlistItem(currentSymbol) || findBuiltinWatchlistItem(currentSymbol);
+      if (matchedGrp) activeGroupId = matchedGrp.group.id;
+      else ensureActiveGroupValid();
+      renderGroupSwitcherBar();
+
+      const optMatch = [...symbolSelect.options].find(o => o.value === currentSymbol);
+      currentName = favMap[currentSymbol]
+        || (optMatch ? optMatch.textContent.replace(/^⭐\s*/, '').split(' (')[0].trim() : null)
+        || await window.MarketAPI.fetchChineseName(currentSymbol, symbolSelect, favMap);
+      if (optMatch) symbolSelect.value = currentSymbol;
+      updateFavButtonState();
+
+      lastCandles = res.data;
+      keyboardBarIndex = res.data.length - 1;
+      activeSnapLabel = '';
+      candleSeries.setData(res.data);
+      volumeSeries.setData(res.data.map(c => ({ time: c.time, value: c.volume, color: getVolColor(c) })));
+      deductSeries.setData(res.data.map(c => ({ time: c.time, value: 0 })));
+      applyIndicators(res.data);
+      applyDefaultVisibleRange(res.data);
+      updateLegends(res.data.at(-1));
+      subscribeCloudDrawings(currentSymbol, currentInterval);
+      syncAllChartSizes();
+      liveTimer = setInterval(refreshLiveQuoteOnly, 15000);
+    } catch (e) {
+      statusBadge.style.color = '#ef5350';
+      statusBadge.textContent = `❌ ${e.message}`;
+    }
+  }
+
+  function syncCrosshair(srcChart, dstCharts, param) {
+    if (syncingCross || dragState) return;
+    syncingCross = true;
+    const t = param.time;
+    const bar = t ? lastCandles.find(c => c.time === t) : null;
+    if (bar) {
+      const idx = lastCandles.indexOf(bar);
+      if (idx !== -1) keyboardBarIndex = idx;
+      if (srcChart === chart && param.point) {
+        const snapped = resolveSnappedPoint(param.point, t);
+        activeSnapLabel = snapped?.snapLabel || '';
+      } else {
+        activeSnapLabel = '';
+      }
+      updateLegends(bar); updateSubLegend(bar.time);
+    }
+    if (!t || !param.point) {
+      dstCharts.forEach(c => c.clearCrosshairPosition());
+      if (srcChart === chart) { hoveredTarget = null; activeSnapLabel = ''; syncPriceLinesStyle(); renderDrawings(); }
+      syncingCross = false; return;
+    }
+    dstCharts.forEach(c => {
+      if (c === volChart && bar) c.setCrosshairPosition(bar.volume, t, volumeSeries);
+      else if (c === subChart && subIndicatorContainer.style.display !== 'none') {
+        const subInfo = subDataMap.get(t);
+        const anchorSeries = currentInterval === '1mo' ? kdKSeries : (currentInterval === '1wk' ? bias18Series : macdDifSeries);
+        c.setCrosshairPosition(subInfo ? subInfo.anchor : 0, t, anchorSeries);
+      } else if (c === chart && bar) c.setCrosshairPosition(bar.close, t, candleSeries);
+    });
+    if (srcChart === chart) {
+      const snapped = resolveSnappedPoint(param.point, t);
+      if (isDrawMode && pendingPoint && snapped) {
+        hoverPoint = snapped;
+        renderDrawings();
+      } else if (!isDrawMode) {
+        const hit = hitTestWithDragMode(param.point.x, param.point.y);
+        const nextHover = hit ? hit.target : null;
+        if (!isSameTarget(hoveredTarget, nextHover)) { hoveredTarget = nextHover; syncPriceLinesStyle(); renderDrawings(); }
+      }
+    }
+    syncingCross = false;
+  }
+
+  chart.subscribeCrosshairMove(p => syncCrosshair(chart, [volChart, subChart], p));
+  volChart.subscribeCrosshairMove(p => syncCrosshair(volChart, [chart, subChart], p));
+  subChart.subscribeCrosshairMove(p => syncCrosshair(subChart, [chart, volChart], p));
+
+  function syncRange(src, dsts) {
+    src.timeScale().subscribeVisibleLogicalRangeChange(r => {
+      if (!r || syncingCross) return;
+      syncingCross = true;
+      dsts.forEach(c => { if (c !== subChart || subIndicatorContainer.style.display !== 'none') c.timeScale().setVisibleLogicalRange(r); });
+      syncingCross = false;
+      scheduleRenderDrawings();
+    });
+  }
+  syncRange(chart, [volChart, subChart]);
+  syncRange(volChart, [chart, subChart]);
+  syncRange(subChart, [chart, volChart]);
 
   chart.subscribeClick(async param => {
-    if (suppressNextClick) return;
-    if (!param?.point) return;
-
+    if (suppressNextClick || !param.point) return;
     if (!isDrawMode) {
       const hit = hitTestWithDragMode(param.point.x, param.point.y);
-      setSelectedTarget(hit ? hit.target : null);
+      if (hit) setSelectedTarget(hit.target);
+      else setSelectedTarget(null);
       return;
     }
 
-    const pt = resolveSnappedPoint(param.point, param.time) || pixelToPoint(param.point.x, param.point.y);
-    if (!pt) return;
-    const tool = drawToolSelect.value, color = getActiveColor(), lineWidth = getActiveLineWidth();
+    const snapped = resolveSnappedPoint(param.point, param.time);
+    if (!snapped) return;
+    const tool = drawToolSelect.value;
+    const color = getActiveColor();
+    const lineWidth = getActiveLineWidth();
     const layerPayload = buildLayerPayloadForNewItem();
     const docRef = getDrawDocRef(currentSymbol, currentInterval);
 
+    pushUndoSnapshot();
     if (tool === 'hline') {
-      pushUndoSnapshot();
-      await docRef.set({ interval: currentInterval, lines: firebase.firestore.FieldValue.arrayUnion({ price: pt.price, color, lineWidth, interval: currentInterval, ...layerPayload }) }, { merge: true });
-      exitDrawMode(`✅ 已新增水平切線 @ ${pt.price}`);
+      await docRef.set({ interval: currentInterval, lines: firebase.firestore.FieldValue.arrayUnion({ price: snapped.price, color, lineWidth, interval: currentInterval, ...layerPayload }) }, { merge: true });
+      exitDrawMode('✅ 已新增水平切線（已退出畫圖模式）');
       return;
     }
     if (tool === 'vline') {
-      pushUndoSnapshot();
-      await docRef.set({ interval: currentInterval, shapes: firebase.firestore.FieldValue.arrayUnion({ id: Date.now(), interval: currentInterval, ...layerPayload, type: 'vline', p1: pt, color, lineWidth }) }, { merge: true });
-      exitDrawMode(`✅ 已新增垂直切線 @ ${fmtTime(pt.time)}`);
+      const vPt = { logical: snapped.logical, time: snapped.time, price: snapped.price };
+      await docRef.set({ interval: currentInterval, shapes: firebase.firestore.FieldValue.arrayUnion({ id: Date.now(), interval: currentInterval, ...layerPayload, type: 'vline', p1: vPt, color, lineWidth }) }, { merge: true });
+      exitDrawMode('✅ 已新增垂直切線（已退出畫圖模式）');
       return;
     }
     if (!pendingPoint) {
-      pendingPoint = pt; hoverPoint = pt;
-      statusBadge.textContent = '✏️ 請點第 2 點完成（ESC 取消）';
-      renderDrawings();
+      pendingPoint = snapped; hoverPoint = snapped;
+      updateStatusText(); renderDrawings();
       return;
     }
-    const p1 = pendingPoint, p2 = pt;
-    exitDrawMode();
-    if (tool === 'textBox') { openCreateNoteModal(p1, p2); return; }
-    pushUndoSnapshot();
+
+    const p1 = pendingPoint, p2 = snapped;
+    pendingPoint = null; hoverPoint = null;
+    if (tool === 'textBox') { exitDrawMode(); openCreateNoteModal(p1, p2); return; }
     const shape = { id: Date.now(), interval: currentInterval, ...layerPayload, type: tool, p1, p2, color, lineWidth };
     if (tool === 'rect') {
       const ratios = getRatios();
       shape.ratios = ratios; shape.p1LabelHidden = true; shape.p2LabelHidden = true;
       shape.ratioConfigs = ratios.map(() => ({ showLine: true, showLabel: false, labelPos: null }));
-    }
-    if (tool === 'box') { shape.showMidLine = true; shape.showMidPrice = false; }
-    if (tool === 'trend' || tool === 'ray') { shape.p1LabelHidden = true; shape.p2LabelHidden = true; }
-    if (tool === 'measure') { shape.p1LabelHidden = true; shape.p2LabelHidden = true; shape.labelHidden = false; }
+    } else if (tool === 'box') { shape.showMidLine = true; shape.showMidPrice = false; }
+    else if (tool === 'trend' || tool === 'ray') { shape.p1LabelHidden = true; shape.p2LabelHidden = true; }
+    else if (tool === 'measure') { shape.p1LabelHidden = true; shape.p2LabelHidden = true; shape.labelHidden = false; }
+
     await docRef.set({ interval: currentInterval, shapes: firebase.firestore.FieldValue.arrayUnion(shape) }, { merge: true });
-    updateStatusText();
+    exitDrawMode('✅ 已新增圖形（已退出畫圖模式）');
   });
 
-  clearBtn.onclick = async () => {
-    const activeList = getActiveLayerFilterList();
-    const scopeLabel = activeList.length ? `[${activeList.map(k => LAYER_LABELS[k]).join('·')}]` : '[預設]';
-    if (!confirm(`確定清除 ${currentName} (${TF_NAMES[currentInterval] || currentInterval}) ${scopeLabel} 畫面的雲端繪圖？`)) return;
-    pushUndoSnapshot();
-    const keepLine = item => !isItemVisibleInCurrentView(item);
-    const keepShape = item => !isItemVisibleInCurrentView(item);
-    cloudLines = cloudLines.filter(keepLine);
-    cloudShapes = cloudShapes.filter(keepShape);
-    selectedTarget = null; hoveredTarget = null; if (deleteSelectedBtn) deleteSelectedBtn.disabled = true;
-    rebuildVisiblePriceLines(); renderDrawings(); renderDrawingsList(); updateStatusText();
-    await persistCurrentDrawingsAndLabels();
+  drawBtn.onclick = () => {
+    if (isDrawMode) { exitDrawMode('✏️ 已取消畫圖模式'); return; }
+    isDrawMode = true; pendingPoint = null; hoverPoint = null;
+    if (activeLayers.size <= 1) syncDraftToSingleScreenFromActive();
+    else if (draftAssignLayers.size !== 1) {
+      draftAssignLayers.clear();
+      draftAssignLayers.add(getActiveLayerFilterList()[0]);
+    }
+    syncLayerButtonsUI();
+    drawBtn.classList.add('active'); drawBtn.textContent = '⏹️ 取消畫圖';
+    updateStatusText();
   };
 
-  function updateStatusText(extra = '') {
-    const activeList = getActiveLayerFilterList();
-    const layerText = activeList.length ? ` [${activeList.map(k => LAYER_LABELS[k]).join('·')}]` : ' [預設]';
-    const visLines = cloudLines.filter(isItemVisibleInCurrentView).length;
-    const visShapes = cloudShapes.filter(isItemVisibleInCurrentView).length;
-    const selText = selectedTarget
-      ? (selectedTarget.kind === 'marker' ? ` | 選取:${selectedTarget.markerKey}標籤` : ` | 選取:${selectedTarget.kind}#${selectedTarget.index + 1}`)
-      : '';
-    statusBadge.style.color = '#4caf50';
-    statusBadge.textContent = `☁️ ${currentName} (${TF_NAMES[currentInterval] || currentInterval})${layerText} 線:${visLines} 圖:${visShapes}${selText}${extra}`;
-  }
+  toggleMa.onchange = () => { if (lastCandles.length) applyIndicators(lastCandles); };
+  toggleBb.onchange = () => { if (lastCandles.length) applyIndicators(lastCandles); };
+  toggleDeduct.onchange = () => { renderDrawings(); };
 
-  function subscribeCloudDrawings(sym, intv) {
-    if (unsub) { unsub(); unsub = null; }
-    selectedTarget = null; hoveredTarget = null; mobileArmedTarget = null; dragState = null; undoStack = [];
-    if (deleteSelectedBtn) deleteSelectedBtn.disabled = true;
-    const docRef = getDrawDocRef(sym, intv);
-    unsub = docRef.onSnapshot(snap => {
-      const data = snap.exists ? snap.data() : {};
-      const normalized = normalizeRawDrawings(data, intv);
-      cloudLines = normalized.lines; cloudShapes = normalized.shapes;
-      markerLabelsState = { ...getDefaultMarkerLabels(), ...(normalized.markerLabels || {}) };
-      syncPointsWithCandles(); rebuildVisiblePriceLines();
-      if (selectedTarget && selectedTarget.kind !== 'marker') {
-        const maxLen = selectedTarget.kind === 'line' ? cloudLines.length : cloudShapes.length;
-        if (selectedTarget.index >= maxLen) { selectedTarget = null; if (deleteSelectedBtn) deleteSelectedBtn.disabled = true; }
-      }
-      syncToolbarWithTarget(selectedTarget);
-      renderDrawings(); renderDrawingsList(); updateStatusText();
-    }, err => {
-      statusBadge.style.color = '#ef5350'; statusBadge.textContent = `❌ 雲端同步失敗: ${err.message}`;
-    });
-  }
+  clearBtn.onclick = async () => {
+    if (!confirm(`確定清除 ${currentName} (${currentSymbol}) [${TF_NAMES[currentInterval] || currentInterval}] 的雲端繪圖？`)) return;
+    pushUndoSnapshot();
+    await getDrawDocRef(currentSymbol, currentInterval).set({ interval: currentInterval, lines: [], shapes: [] }, { merge: true });
+    selectedTarget = null; if (deleteSelectedBtn) deleteSelectedBtn.disabled = true;
+    renderDrawingsList(); updateStatusText();
+  };
 
-  function applyCandlesToCharts(candles, preserveRange = false) {
-    const prevRange = preserveRange ? captureCurrentTimeRangeSnapshot() : null;
-    lastCandles = candles;
-    candleSeries.setData(candles.map(c => ({
-      time: c.time, open: c.open, high: c.high, low: c.low, close: c.close,
-      color: getCandleColor(c), borderColor: getCandleColor(c), wickColor: getCandleColor(c)
-    })));
-    volumeSeries.setData(candles.map(c => ({ time: c.time, value: c.volume || 0, color: getVolColor(c) })));
-    deductSeries.setData(candles.map(c => ({ time: c.time, value: 0 })));
-    indicators = window.MarketAPI.computeIndicators(candles);
-    MA_CONFIG.forEach(cfg => maLineSeries[cfg.period].setData(indicators.maSeries[cfg.period]));
-    bbUpperSeries.setData(indicators.bbUpper); bbMidSeries.setData(indicators.bbMid); bbLowerSeries.setData(indicators.bbLower);
-    VOL_MA_CONFIG.forEach(cfg => volMaLineSeries[cfg.period].setData(indicators.volMaSeries[cfg.period]));
-    computeSubIndicators(candles, currentInterval);
-    syncPointsWithCandles();
-    applyIndicatorVisibility();
-
-    if (prevRange) applyPreservedTimeRange(candles, prevRange);
-    else applyDefaultVisibleRange(candles);
-
-    keyboardBarIndex = candles.length - 1;
-    activeSnapLabel = '';
-    activeCursorPrice = null;
-    updateLegends(candles.at(-1));
-    renderDrawings();
-  }
-
-  function startLiveRefresh(sym, intv) {
-    if (liveTimer) { clearInterval(liveTimer); liveTimer = null; }
-    const intervalMs = sym.endsWith('USDT') ? 5000 : (intv === '60m' ? 30000 : 60000);
-    liveTimer = setInterval(async () => {
-      if (document.hidden || dragState || isDrawMode || isPaneResizing) return;
-      try {
-        const res = await window.MarketAPI.fetchCandles(sym, intv, true);
-        if (res.sym !== currentSymbol || intv !== currentInterval || !res.data?.length) return;
-        const mergedMap = new Map(lastCandles.map(b => [b.time, b]));
-        res.data.forEach(b => mergedMap.set(b.time, b));
-        const merged = Array.from(mergedMap.values()).sort((a, b) => a.time - b.time);
-        applyCandlesToCharts(merged, true);
-        updateStatusText(' · 即時同步');
-      } catch (e) {}
-    }, intervalMs);
-  }
-
-  async function loadMarketData(sym, intv, keepName = false) {
-    const reqSeq = ++loadSeq;
-    currentSymbol = sym; currentInterval = intv;
-    saveLastViewedState(sym, intv);
-    ensureActiveGroupValid();
-    renderGroupSwitcherBar();
-    updateFavButtonState();
-    if (!keepName) {
-      const foundWl = findWatchlistItem(sym); const foundBuiltin = findBuiltinWatchlistItem(sym);
-      const opt = [...symbolSelect.options].find(o => o.value === sym);
-      currentName = foundWl?.item?.label || foundBuiltin?.item?.label || (opt ? opt.textContent.replace(/^⭐\s*/, '').split(' (')[0] : sym);
-    }
-    statusBadge.style.color = '#ffeb3b'; statusBadge.textContent = `⏳ 載入 ${currentName} (${sym})...`;
-    subscribeCloudDrawings(sym, intv);
-    try {
-      const res = await window.MarketAPI.fetchCandles(sym, intv, false);
-      if (reqSeq !== loadSeq) return;
-      currentSymbol = res.sym;
-      saveLastViewedState(currentSymbol, intv);
-      const foundWl2 = findWatchlistItem(currentSymbol); const foundBuiltin2 = findBuiltinWatchlistItem(currentSymbol);
-      if (foundWl2?.item?.label) currentName = foundWl2.item.label;
-      else if (foundBuiltin2?.item?.label) currentName = foundBuiltin2.item.label;
-      else if (!keepName || currentName === sym) currentName = await window.MarketAPI.fetchChineseName(currentSymbol, symbolSelect, favMap);
-      if (reqSeq !== loadSeq) return;
-      applyCandlesToCharts(res.data, false);
-      updateStatusText();
-      startLiveRefresh(currentSymbol, currentInterval);
-    } catch (e) {
-      if (reqSeq !== loadSeq) return;
-      statusBadge.style.color = '#ef5350'; statusBadge.textContent = `❌ ${e.message}`;
-    }
-  }
-
-  let loadSeq = 0;
-  async function switchSymbol(raw) {
-    const s = normalizeSymbolCode(raw);
-    if (!s) return;
-    exitDrawMode();
-    preservedTimeRange = null;
-    const matchedWl = findWatchlistItem(s); const matchedBuiltin = findBuiltinWatchlistItem(s);
-    if (matchedWl) activeGroupId = matchedWl.group.id;
-    else if (matchedBuiltin) activeGroupId = matchedBuiltin.group.id;
-    renderGroupSwitcherBar();
-    if (![...symbolSelect.options].some(o => o.value === s)) {
-      const opt = document.createElement('option'); opt.value = s; opt.textContent = `${s} (自訂)`; symbolSelect.appendChild(opt);
-    }
-    symbolSelect.value = s;
-    await loadMarketData(s, currentInterval, false);
-  }
-
-  symbolSelect.onchange = () => switchSymbol(symbolSelect.value);
-  searchBtn.onclick = () => switchSymbol(customInput.value);
-  customInput.onkeydown = e => { if (e.key === 'Enter') switchSymbol(customInput.value); };
-  intervalSelect.onchange = async () => { exitDrawMode(); preservedTimeRange = null; await loadMarketData(currentSymbol, intervalSelect.value, true); };
+  symbolSelect.onchange = () => { activeGroupId = null; switchSymbol(symbolSelect.value); };
+  intervalSelect.onchange = () => {
+    currentInterval = intervalSelect.value;
+    saveLastViewedState(currentSymbol, currentInterval);
+    switchSymbol(currentSymbol, { preserveTimeRange: false });
+  };
+  searchBtn.onclick = () => { if (customInput.value.trim()) { activeGroupId = null; switchSymbol(customInput.value.trim()); } };
+  customInput.onkeydown = e => { if (e.key === 'Enter' && customInput.value.trim()) { activeGroupId = null; switchSymbol(customInput.value.trim()); } };
 
   favBtn.onclick = async () => {
-    const normSym = normalizeSymbolCode(currentSymbol);
-    const existing = findWatchlistItem(normSym);
+    const existing = findWatchlistItem(currentSymbol);
     if (existing) {
       existing.group.items.splice(existing.iIdx, 1);
       await saveWatchlistGroups();
-      statusBadge.style.color = '#ffeb3b'; statusBadge.textContent = `已從「${existing.group.name}」移除 ${normSym}`;
+      statusBadge.style.color = '#ffeb3b'; statusBadge.textContent = `☆ 已從「${existing.group.name}」移除 ${currentName}`;
       return;
     }
-    const targetGrp = watchlistGroups.find(g => g.id === activeGroupId) || watchlistGroups[0] || { id: 'grp_' + Date.now(), name: '預設自選', items: [] };
-    if (!watchlistGroups.includes(targetGrp)) { watchlistGroups.push(targetGrp); unifiedGroupOrder.push(targetGrp.id); saveLocalUnifiedOrder(); }
-    const label = (currentName && currentName !== normSym) ? currentName : await window.MarketAPI.fetchChineseName(normSym, symbolSelect, favMap);
-    targetGrp.items.push({ symbol: normSym, label });
+    if (!watchlistGroups.length) watchlistGroups.push({ id: 'grp_' + Date.now(), name: '預設自選', items: [] });
+    const targetGrp = watchlistGroups.find(g => g.id === wlTargetGroupSelect?.value) || watchlistGroups[0];
+    targetGrp.items.push({ symbol: currentSymbol, label: currentName || currentSymbol });
     await saveWatchlistGroups();
-    statusBadge.style.color = '#4caf50'; statusBadge.textContent = `⭐ 已加入「${targetGrp.name}」：${label} (${normSym})`;
+    statusBadge.style.color = '#4caf50'; statusBadge.textContent = `★ 已加入「${targetGrp.name}」：${currentName}`;
   };
 
-  manageFavBtn.onclick = () => { pendingInsertAfterIndex = null; renderWatchlistManagerModal(); watchlistBackdrop.classList.add('open'); if (wlLookupHint) wlLookupHint.textContent = ''; };
-  closeWlBtn.onclick = () => { pendingInsertAfterIndex = null; watchlistBackdrop.classList.remove('open'); };
-  watchlistBackdrop.onclick = e => { if (e.target === watchlistBackdrop) { pendingInsertAfterIndex = null; watchlistBackdrop.classList.remove('open'); } };
+  manageFavBtn.onclick = () => { renderWatchlistManagerModal(); watchlistBackdrop.classList.add('open'); };
+  closeWlBtn.onclick = () => { pendingInsertAfterIndex = null; syncInsertControls(); watchlistBackdrop.classList.remove('open'); };
+  watchlistBackdrop.onclick = e => { if (e.target === watchlistBackdrop) { pendingInsertAfterIndex = null; syncInsertControls(); watchlistBackdrop.classList.remove('open'); } };
+
+  if (wlTargetGroupSelect) wlTargetGroupSelect.onchange = () => { pendingInsertAfterIndex = null; syncInsertControls(); renderWatchlistManagerModal(); };
+  if (wlInsertAfterSelect) wlInsertAfterSelect.onchange = () => {
+    pendingInsertAfterIndex = wlInsertAfterSelect.value === '' ? null : Number(wlInsertAfterSelect.value);
+    syncInsertControls(); renderWatchlistManagerModal();
+  };
+  if (wlCancelInsertBtn) wlCancelInsertBtn.onclick = () => { pendingInsertAfterIndex = null; syncInsertControls(); renderWatchlistManagerModal(); };
 
   wlAddGroupBtn.onclick = async () => {
     const name = wlNewGroupInput.value.trim();
-    if (!name) return alert('請先輸入新族群名稱');
+    if (!name) return alert('請輸入族群名稱');
     const newGrp = { id: 'grp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), name, items: [] };
     watchlistGroups.push(newGrp); unifiedGroupOrder.push(newGrp.id); saveLocalUnifiedOrder();
     wlNewGroupInput.value = '';
-    if (wlTargetGroupSelect) { renderWatchlistManagerModal(); wlTargetGroupSelect.value = newGrp.id; syncInsertControls(); }
-    await saveWatchlistGroups();
+    if (wlTargetGroupSelect) wlTargetGroupSelect.value = newGrp.id;
+    pendingInsertAfterIndex = null; await saveWatchlistGroups();
   };
+  wlNewGroupInput.onkeydown = e => { if (e.key === 'Enter') wlAddGroupBtn.click(); };
 
-  let lookupTimer = null;
+  if (wlLookupNameBtn) wlLookupNameBtn.onclick = () => autoPreviewSymbolName(true);
   if (wlAddSymInput) {
-    wlAddSymInput.addEventListener('input', () => { clearTimeout(lookupTimer); lookupTimer = setTimeout(() => autoPreviewSymbolName(false), 320); });
-    wlAddSymInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(lookupTimer); autoPreviewSymbolName(true); } });
+    let lookupDebounce = null;
+    wlAddSymInput.oninput = () => { clearTimeout(lookupDebounce); lookupDebounce = setTimeout(() => autoPreviewSymbolName(false), 350); };
+    wlAddSymInput.onkeydown = async e => {
+      if (e.key === 'Enter') { e.preventDefault(); clearTimeout(lookupDebounce); const info = await autoPreviewSymbolName(false); if (info.symbol) wlAddItemBtn.click(); }
+    };
   }
-  if (wlLookupNameBtn) wlLookupNameBtn.onclick = async () => { clearTimeout(lookupTimer); await autoPreviewSymbolName(true); };
-  if (wlTargetGroupSelect) wlTargetGroupSelect.onchange = () => { pendingInsertAfterIndex = null; syncInsertControls(); renderWatchlistManagerModal(); };
-  if (wlInsertAfterSelect) wlInsertAfterSelect.onchange = () => { const v = wlInsertAfterSelect.value; pendingInsertAfterIndex = v === '' ? null : Number(v); syncInsertControls(); renderWatchlistManagerModal(); };
-  if (wlCancelInsertBtn) wlCancelInsertBtn.onclick = () => { pendingInsertAfterIndex = null; syncInsertControls(); renderWatchlistManagerModal(); if (wlLookupHint) wlLookupHint.textContent = '已取消插入位置，改為加在族群最後面'; };
 
   wlAddItemBtn.onclick = async () => {
     const rawSym = wlAddSymInput.value.trim();
-    if (!rawSym) return alert('請先輸入股票或標的代號');
-    let sym = normalizeSymbolCode(rawSym), label = wlAddNameInput.value.trim();
-    if (!label) {
-      const meta = await window.MarketAPI.lookupSymbolNameWithMeta(rawSym, symbolSelect, favMap);
-      sym = meta.symbol || sym; label = meta.name || sym;
-    }
-    const targetGrp = watchlistGroups.find(g => g.id === wlTargetGroupSelect.value) || watchlistGroups[0];
-    if (!targetGrp) return;
-    targetGrp.items = targetGrp.items || [];
+    if (!rawSym) return alert('請輸入股票或標的代號');
+    const meta = await window.MarketAPI.lookupSymbolNameWithMeta(rawSym, symbolSelect, favMap);
+    const sym = normalizeSymbolCode(meta.symbol || rawSym);
+    let label = wlAddNameInput.value.trim();
+    if (!label) { label = meta.name || sym; wlAddNameInput.value = label; }
+    const grp = watchlistGroups.find(g => g.id === wlTargetGroupSelect.value) || watchlistGroups[0];
+    if (!grp) return;
 
-    const existingIdx = targetGrp.items.findIndex(it => normalizeSymbolCode(it.symbol) === sym);
-    if (existingIdx !== -1) {
-      const existingItem = targetGrp.items[existingIdx]; existingItem.label = label;
-      if (pendingInsertAfterIndex !== null && pendingInsertAfterIndex !== existingIdx) {
-        const [moved] = targetGrp.items.splice(existingIdx, 1);
-        const insertPos = Math.max(0, Math.min(targetGrp.items.length, existingIdx < pendingInsertAfterIndex ? pendingInsertAfterIndex : pendingInsertAfterIndex + 1));
-        targetGrp.items.splice(insertPos, 0, moved);
-        if (wlLookupHint) wlLookupHint.textContent = `✅ 已更新並移動 ${label} (${sym}) 至「${targetGrp.name}」第 ${insertPos + 1} 檔`;
-      } else if (wlLookupHint) wlLookupHint.textContent = `✅ 已更新「${targetGrp.name}」內 ${label} (${sym}) 的名稱`;
-    } else {
+    const existing = findWatchlistItem(sym, grp.id);
+    if (existing) existing.item.label = label;
+    else {
       const newItem = { symbol: sym, label };
-      if (pendingInsertAfterIndex !== null && pendingInsertAfterIndex >= 0 && pendingInsertAfterIndex < targetGrp.items.length) {
-        const insertPos = pendingInsertAfterIndex + 1;
-        targetGrp.items.splice(insertPos, 0, newItem);
-        if (wlLookupHint) wlLookupHint.textContent = `✅ 已將 ${label} (${sym}) 插入「${targetGrp.name}」第 ${insertPos + 1} 檔`;
-      } else {
-        targetGrp.items.push(newItem);
-        if (wlLookupHint) wlLookupHint.textContent = `✅ 已將 ${label} (${sym}) 加入「${targetGrp.name}」最後面`;
-      }
+      if (pendingInsertAfterIndex !== null && pendingInsertAfterIndex >= 0 && pendingInsertAfterIndex < grp.items.length) {
+        grp.items.splice(pendingInsertAfterIndex + 1, 0, newItem);
+      } else grp.items.push(newItem);
     }
+
     pendingInsertAfterIndex = null; wlAddSymInput.value = ''; wlAddNameInput.value = '';
+    if (wlLookupHint) wlLookupHint.textContent = `✅ 已儲存 ${label} (${sym}) 至「${grp.name}」`;
     await saveWatchlistGroups();
   };
 
-  async function initWatchlistFromCloud() {
+  async function initWatchlistGroups() {
     try {
       const [wlDoc, orderDoc] = await Promise.all([
         db.collection('user_settings').doc('watchlist_groups_v1').get(),
         db.collection('user_settings').doc('unified_group_order_v1').get()
       ]);
-      if (orderDoc.exists && Array.isArray(orderDoc.data()?.order) && orderDoc.data().order.length) {
-        unifiedGroupOrder = orderDoc.data().order.filter(Boolean); saveLocalUnifiedOrder();
-      }
+
       if (wlDoc.exists && Array.isArray(wlDoc.data()?.groups) && wlDoc.data().groups.length) {
         watchlistGroups = wlDoc.data().groups;
-      } else if (!watchlistInitialized) {
+      } else if (!watchlistGroups.length) {
         watchlistGroups = cloneDefaultWatchlist();
-        await db.collection('user_settings').doc('watchlist_groups_v1').set({ groups: watchlistGroups, updatedAt: Date.now() }, { merge: true });
       }
-    } catch (e) { console.warn('讀取雲端自選分類失敗，使用本機快取:', e); }
-    watchlistInitialized = true;
-    buildBuiltinMarketGroups(); favMap = getFlatFavMap(); saveLocalWatchlist();
-    renderWatchlistDropdown(); renderGroupSwitcherBar();
-    if (watchlistBackdrop?.classList.contains('open')) renderWatchlistManagerModal();
+
+      if (orderDoc.exists && Array.isArray(orderDoc.data()?.order) && orderDoc.data().order.length) {
+        unifiedGroupOrder = orderDoc.data().order.filter(Boolean);
+        saveLocalUnifiedOrder();
+      } else if (!unifiedGroupOrder.length) {
+        unifiedGroupOrder = loadLocalUnifiedOrder();
+      }
+
+      buildBuiltinMarketGroups();
+      favMap = getFlatFavMap();
+      saveLocalWatchlist();
+      renderWatchlistDropdown();
+      renderGroupSwitcherBar();
+      if (watchlistBackdrop?.classList.contains('open')) renderWatchlistManagerModal();
+      if (lastCandles.length) {
+        const matchedOpt = [...symbolSelect.options].find(o => o.value === currentSymbol);
+        currentName = favMap[currentSymbol] || (matchedOpt ? matchedOpt.textContent.replace(/^⭐\s*/, '').split(' (')[0].trim() : currentName);
+        updateLegends(lastCandles.at(-1));
+        updateStatusText();
+      }
+    } catch (e) {
+      console.warn('讀取雲端自選分類失敗，使用本機快取:', e);
+    } finally {
+      watchlistInitialized = true;
+    }
   }
 
+  initWatchlistGroups();
   applyResponsiveChartOpts();
-  await initWatchlistFromCloud();
-  await loadMarketData(currentSymbol, currentInterval, false);
+  switchSymbol(currentSymbol);
 }
