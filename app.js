@@ -106,6 +106,62 @@ function initApp() {
   const noteCancelBtn = document.getElementById('note-cancel-btn');
   const noteConfirmBtn = document.getElementById('note-confirm-btn');
 
+  // ===== 繪圖管理面板滾動位置鎖定 =====
+  let drawingsListScrollTop = 0;
+  let pendingDrawingsAnchor = null;
+
+  if (drawingsListEl) {
+    drawingsListEl.style.overflowAnchor = 'none';
+    drawingsListEl.addEventListener('scroll', () => {
+      drawingsListScrollTop = drawingsListEl.scrollTop;
+    }, { passive: true });
+  }
+
+  function restoreDrawingsListScroll(targetTop = drawingsListScrollTop) {
+    if (!drawingsListEl) return;
+    const maxTop = Math.max(0, drawingsListEl.scrollHeight - drawingsListEl.clientHeight);
+    const nextTop = Math.max(0, Math.min(maxTop, targetTop));
+    drawingsListEl.scrollTop = nextTop;
+    requestAnimationFrame(() => {
+      const maxRaf = Math.max(0, drawingsListEl.scrollHeight - drawingsListEl.clientHeight);
+      drawingsListEl.scrollTop = Math.max(0, Math.min(maxRaf, nextTop));
+    });
+  }
+
+  function captureDrawingsListAnchor(clickedKey = '') {
+    const containerTop = drawingsListEl ? drawingsListEl.scrollTop : 0;
+    let anchorOffset = null;
+    if (drawingsListEl && clickedKey) {
+      const row = drawingsListEl.querySelector(`.draw-item[data-key="${clickedKey}"]`);
+      if (row) {
+        const cRect = drawingsListEl.getBoundingClientRect();
+        const rRect = row.getBoundingClientRect();
+        anchorOffset = rRect.top - cRect.top;
+      }
+    }
+    return { containerTop, anchorOffset, clickedKey };
+  }
+
+  function applyDrawingsListAnchor(anchor) {
+    if (!drawingsListEl || !anchor) return;
+    const apply = () => {
+      if (anchor.clickedKey && anchor.anchorOffset !== null) {
+        const row = drawingsListEl.querySelector(`.draw-item[data-key="${anchor.clickedKey}"]`);
+        if (row) {
+          const cRect = drawingsListEl.getBoundingClientRect();
+          const rRect = row.getBoundingClientRect();
+          const delta = (rRect.top - cRect.top) - anchor.anchorOffset;
+          drawingsListEl.scrollTop += delta;
+          drawingsListScrollTop = drawingsListEl.scrollTop;
+          return;
+        }
+      }
+      restoreDrawingsListScroll(anchor.containerTop);
+    };
+    apply();
+    requestAnimationFrame(apply);
+  }
+
   // ===== 5 種歸屬：預設(base)、波(wave)、型(pattern)、結(structure)、排(rank) =====
   const LAYER_KEYS = ['base', 'wave', 'pattern', 'structure', 'rank'];
   const LAYER_LABELS = { base: '預設', wave: '波', pattern: '型', structure: '結', rank: '排' };
@@ -186,12 +242,15 @@ function initApp() {
     });
   }
 
-  async function setItemLayers(kind, index, nextLayersRaw) {
+  async function setItemLayers(kind, index, nextLayersRaw, anchor = null) {
     const list = kind === 'line' ? cloudLines : cloudShapes;
     const targetItem = list[index];
     if (!targetItem) return;
     const nextLayers = LAYER_KEYS.filter(k => nextLayersRaw.includes(k));
     const finalLayers = nextLayers.length ? nextLayers : ['base'];
+
+    const effectiveAnchor = anchor || captureDrawingsListAnchor(`${kind}:${index}`);
+    pendingDrawingsAnchor = effectiveAnchor;
 
     pushUndoSnapshot();
     const updatedItem = { ...targetItem, interval: currentInterval, layers: finalLayers, layer: finalLayers[0] };
@@ -206,9 +265,12 @@ function initApp() {
     syncLayerButtonsUI();
     rebuildVisiblePriceLines();
     renderDrawings();
-    renderDrawingsList();
+    renderDrawingsList(effectiveAnchor);
     updateStatusText();
     await persistCurrentDrawingsAndLabels();
+    setTimeout(() => {
+      if (pendingDrawingsAnchor === effectiveAnchor) pendingDrawingsAnchor = null;
+    }, 1500);
   }
 
   async function toggleItemLayerAssignment(kind, index, layerKey) {
@@ -216,6 +278,7 @@ function initApp() {
     const list = kind === 'line' ? cloudLines : cloudShapes;
     const targetItem = list[index];
     if (!targetItem) return;
+    const anchor = captureDrawingsListAnchor(`${kind}:${index}`);
     const nextSet = new Set(normalizeItemLayers(targetItem));
     if (nextSet.has(layerKey)) {
       if (nextSet.size === 1) return;
@@ -223,11 +286,12 @@ function initApp() {
     } else {
       nextSet.add(layerKey);
     }
-    await setItemLayers(kind, index, [...nextSet]);
+    await setItemLayers(kind, index, [...nextSet], anchor);
   }
 
   async function setItemAllLayers(kind, index) {
-    await setItemLayers(kind, index, [...LAYER_KEYS]);
+    const anchor = captureDrawingsListAnchor(`${kind}:${index}`);
+    await setItemLayers(kind, index, [...LAYER_KEYS], anchor);
   }
 
   function exitDrawMode(reasonText = '') {
@@ -3751,10 +3815,11 @@ function initApp() {
     }
   });
 
-  function renderDrawingsList() {
-    drawingsListEl.innerHTML = '';
+  function renderDrawingsList(anchorOverride = null) {
+    const anchorToApply = anchorOverride || pendingDrawingsAnchor || (drawingsListScrollTop > 0 ? { containerTop: drawingsListScrollTop, anchorOffset: null, clickedKey: '' } : null);
     const checkedKeys = new Set();
     drawingsListEl.querySelectorAll('input[type="checkbox"]:checked').forEach(cb => checkedKeys.add(cb.dataset.key));
+    drawingsListEl.innerHTML = '';
 
     const typeNames = {
       hline: '水平切線', vline: '垂直切線', trend: '兩點切線', ray: '兩點雙向延長切線',
@@ -3784,6 +3849,7 @@ function initApp() {
     entries.forEach(entry => {
       const div = document.createElement('div');
       div.className = `draw-item ${isSameShapeOrLine(selectedTarget, entry.target) ? 'selected' : ''}`;
+      div.dataset.key = entry.key;
       const chk = document.createElement('input'); chk.type = 'checkbox'; chk.dataset.key = entry.key; chk.checked = checkedKeys.has(entry.key);
       chk.onclick = e => e.stopPropagation();
 
@@ -3826,6 +3892,8 @@ function initApp() {
       div.onmouseleave = () => { hoveredTarget = null; syncPriceLinesStyle(); renderDrawings(); };
       drawingsListEl.appendChild(div);
     });
+
+    if (anchorToApply) applyDrawingsListAnchor(anchorToApply);
   }
 
   manageListBtn.onclick = () => { drawingsPanel.classList.toggle('open'); renderDrawingsList(); };
@@ -3895,7 +3963,7 @@ function initApp() {
       ? ` <span style="color:${activeSnapLabel ? '#ffeb3b' : '#90caf9'}">游標:${activeCursorPrice}</span>`
       : '';
     const renderOhlcItem = (key, label, val) => activeSnapLabel === key
-      ? `<strong style="color:#ffeb3b">${label}:${val}(★)</strong>`
+      ? `<strong style="color:#ffeb3b">${label}:${val}(吸附)</strong>`
       : `<span style="color:${clr}">${label}:${val}</span>`;
     const ohlcHtml = [
       renderOhlcItem('開', '開', bar.open),
@@ -3910,7 +3978,7 @@ function initApp() {
     const bbHtml = toggleBb.checked && info?.bb
       ? ` <span style="color:#2962ff">BB上:${info.bb.up}</span> <span style="color:#ef5350">中:${info.bb.mid}</span> <span style="color:#2962ff">下:${info.bb.low}</span>`
       : '';
-    const metricsHtml = `  <span style="color:#cfd8dc">實體:${m.bodyPct}  影線比:${m.shadowRatio}  高低差%:${m.rangePct}  上下影:${m.upperLowerShadowRatio}</span>`;
+    const metricsHtml = `  <span style="color:#cfd8dc">實體:${m.bodyPct}  影線比:${m.shadowRatio}  振幅:${m.rangePct}  上下影:${m.upperLowerShadowRatio}</span>`;
     ohlcLegend.innerHTML = `<strong style="color:#fff">${currentName}</strong> (${currentSymbol}) <span style="color:#9598a1">${fmtTime(bar.time)}</span>${cursorHtml} ${ohlcHtml}${metricsHtml}${maHtml}${bbHtml}`;
 
     const volClr = getVolColor(bar);
@@ -3935,6 +4003,9 @@ function initApp() {
     const docRef = getDrawDocRef(sym, intv);
     unsub = docRef.onSnapshot(async doc => {
       if (dragState) return;
+      const panelAnchor = drawingsPanel?.classList.contains('open')
+        ? (pendingDrawingsAnchor || (drawingsListScrollTop > 0 ? { containerTop: drawingsListScrollTop, anchorOffset: null, clickedKey: '' } : null))
+        : null;
       const data = doc.exists ? doc.data() : {};
       const norm = normalizeRawDrawings(data, intv);
       cloudLines = norm.lines;
@@ -3953,7 +4024,7 @@ function initApp() {
       syncPointsWithCandles();
       rebuildVisiblePriceLines();
       renderDrawings();
-      renderDrawingsList();
+      renderDrawingsList(panelAnchor);
       updateStatusText();
     }, err => {
       statusBadge.style.color = '#ef5350';
@@ -4000,7 +4071,6 @@ function initApp() {
     markerLabelsState = getDefaultMarkerLabels();
     lastRenderedMarkerRects = { high: null, low: null, current: null };
 
-    // 重設 Y 軸自動縮放與垂直平移，避免高低價差過大時 K 線跑掉
     mobileVerticalPanState = null;
     desktopVerticalPanState = null;
     mainScaleMargins = { top: 0.14, bottom: 0.08 };
