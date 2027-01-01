@@ -4254,6 +4254,7 @@ function initApp() {
     const pt = { logical: snapped.logical, time: snapped.time, price: snapped.price };
     const color = getActiveColor(), lineWidth = getActiveLineWidth(), tool = drawToolSelect.value;
     const docRef = getDrawDocRef(currentSymbol, currentInterval);
+    drawBtn.classList.add('active');
 
     if (tool === 'hline') {
       pushUndoSnapshot();
@@ -4263,7 +4264,7 @@ function initApp() {
           id: Date.now(), interval: currentInterval, layer: activeWriteLayer, price: pt.price, color, lineWidth
         })
       }, { merge: true });
-      isDrawMode = false; drawBtn.classList.remove('active'); updateStatusText(); return;
+      pendingPoint = null; hoverPoint = null; updateStatusText(); return; // ← 位置 1（改）
     }
 
     if (tool === 'vline') {
@@ -4274,15 +4275,14 @@ function initApp() {
           id: Date.now(), interval: currentInterval, layer: activeWriteLayer, type: 'vline', p1: pt, color, lineWidth
         })
       }, { merge: true });
-      isDrawMode = false; drawBtn.classList.remove('active'); updateStatusText(); return;
+      pendingPoint = null; hoverPoint = null; updateStatusText(); return; // ← 位置 2（改）
     }
 
     if (!pendingPoint) { pendingPoint = pt; hoverPoint = pt; updateStatusText(); return; }
 
     const p1 = pendingPoint, p2 = pt;
-    pendingPoint = null; hoverPoint = null; isDrawMode = false; drawBtn.classList.remove('active');
+    pendingPoint = null; hoverPoint = null; renderDrawings(); // ← 位置 3（改）
     if (tool === 'textBox') { openCreateNoteModal(p1, p2); updateStatusText(); return; }
-
     pushUndoSnapshot();
     const shapeObj = { id: Date.now(), interval: currentInterval, layer: activeWriteLayer, type: tool, p1, p2, color, lineWidth };
     if (tool === 'box') { shapeObj.showMidLine = true; shapeObj.showMidPrice = false; }
