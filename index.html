@@ -11,12 +11,13 @@
       flex: 0 0 auto;
       min-height: 46px;
       display: flex;
-      align-items: center;
+      flex-direction: column;
+      align-items: stretch;
       justify-content: flex-start;
       padding: 4px 10px;
       background: #1e222d;
       border-bottom: 1px solid #2a2e39;
-      gap: 10px;
+      gap: 5px;
       overflow-x: auto;
       overflow-y: hidden;
       cursor: grab;
@@ -31,7 +32,7 @@
     .group { display: flex; align-items: center; gap: 5px; flex-wrap: nowrap; flex: 0 0 auto; min-width: 0; }
     .group > * { flex: 0 0 auto; }
     h1 { font-size: 14px; color: #fff; white-space: nowrap; }
-    #status-badge { font-size: 12px; padding: 3px 8px; border-radius: 4px; background: #2a2e39; color: #4caf50; max-width: 210px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #status-badge { font-size: 12px; padding: 3px 8px; border-radius: 4px; background: #2a2e39; color: #4caf50; max-width: 260px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     select, input, button { background: #2a2e39; color: #d1d4dc; border: 1px solid #363a45; padding: 3px 6px; border-radius: 4px; font-size: 12px; white-space: nowrap; }
     select#symbol-select { max-width: 175px; }
     select#line-width-select { width: 72px; }
@@ -176,7 +177,6 @@
     .item-del-btn { background: #8e2430; color: #fff; border: none; padding: 2px 7px; border-radius: 3px; font-size: 11px; }
     .item-del-btn:hover { background: #ef5350; }
 
-    /* 自選名單分類、排序、命名管理視窗（含穩定上下滾輪） */
     #watchlist-modal-backdrop {
       display: none;
       position: fixed;
@@ -205,9 +205,7 @@
       overscroll-behavior: contain;
       pointer-events: auto;
     }
-    .wl-header, .wl-toolbar {
-      flex: 0 0 auto;
-    }
+    .wl-header, .wl-toolbar { flex: 0 0 auto; }
     .wl-header {
       display: flex;
       align-items: center;
@@ -232,96 +230,19 @@
       align-items: center;
     }
     .wl-toolbar input { background: #131722; }
-    .wl-lookup-hint {
-      font-size: 11px;
-      color: #90caf9;
-      min-height: 16px;
-    }
-    .wl-body {
-      flex: 1 0 auto;
-      overflow: visible;
-      padding: 12px 14px 28px;
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-    }
-    .wl-group-card {
-      background: #181c27;
-      border: 1px solid #363a45;
-      border-radius: 6px;
-      overflow: hidden;
-      flex: 0 0 auto;
-    }
-    .wl-group-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 6px;
-      padding: 8px 10px;
-      background: #252a38;
-      border-bottom: 1px solid #363a45;
-      flex-wrap: wrap;
-    }
-    .wl-group-title {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 13px;
-      font-weight: bold;
-      color: #ffd54f;
-    }
-    .wl-group-actions {
-      display: flex;
-      align-items: center;
-      gap: 4px;
-      flex-wrap: wrap;
-    }
-    .wl-items {
-      padding: 6px 8px;
-      display: flex;
-      flex-direction: column;
-      gap: 5px;
-    }
-    .wl-item-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 6px;
-      padding: 6px 8px;
-      background: #1e222d;
-      border: 1px solid #2e3340;
-      border-radius: 4px;
-      flex-wrap: wrap;
-    }
-    .wl-item-left {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      min-width: 180px;
-      flex: 1;
-    }
-    .wl-sym-badge {
-      background: #2a2e39;
-      color: #64b5f6;
-      border: 1px solid #3c4252;
-      padding: 2px 6px;
-      border-radius: 3px;
-      font-family: monospace;
-      font-size: 11px;
-      cursor: pointer;
-    }
-    .wl-name-text {
-      font-size: 12.5px;
-      color: #fff;
-      cursor: pointer;
-    }
+    .wl-lookup-hint { font-size: 11px; color: #90caf9; min-height: 16px; }
+    .wl-body { flex: 1 0 auto; overflow: visible; padding: 12px 14px 28px; display: flex; flex-direction: column; gap: 12px; }
+    .wl-group-card { background: #181c27; border: 1px solid #363a45; border-radius: 6px; overflow: hidden; flex: 0 0 auto; }
+    .wl-group-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 8px 10px; background: #252a38; border-bottom: 1px solid #363a45; flex-wrap: wrap; }
+    .wl-group-title { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: bold; color: #ffd54f; }
+    .wl-group-actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+    .wl-items { padding: 6px 8px; display: flex; flex-direction: column; gap: 5px; }
+    .wl-item-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 8px; background: #1e222d; border: 1px solid #2e3340; border-radius: 4px; flex-wrap: wrap; }
+    .wl-item-left { display: flex; align-items: center; gap: 8px; min-width: 180px; flex: 1; }
+    .wl-sym-badge { background: #2a2e39; color: #64b5f6; border: 1px solid #3c4252; padding: 2px 6px; border-radius: 3px; font-family: monospace; font-size: 11px; cursor: pointer; }
+    .wl-name-text { font-size: 12.5px; color: #fff; cursor: pointer; }
     .wl-name-text:hover { text-decoration: underline; color: #90caf9; }
-    .wl-item-btns {
-      display: flex;
-      align-items: center;
-      gap: 4px;
-      flex-wrap: wrap;
-    }
+    .wl-item-btns { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
     .wl-mini-btn { padding: 2px 6px; font-size: 11px; }
     .wl-empty-tip { font-size: 12px; color: #8c92a4; padding: 6px 4px; }
 
@@ -633,7 +554,7 @@
       }, { passive: false });
     })();
   </script>
-  <script src="./data.js?v=61"></script>
-  <script src="./app.js?v=61"></script>
+  <script src="./data.js?v=62"></script>
+  <script src="./app.js?v=62"></script>
 </body>
 </html>
