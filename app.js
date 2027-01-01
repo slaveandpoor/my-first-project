@@ -2023,6 +2023,22 @@ function initApp() {
     return COLOR_FLAT;
   }
 
+  function toCandleSeriesData(candles) {
+    return candles.map(bar => {
+      const c = getCandleColor(bar);
+      return {
+        time: bar.time,
+        open: bar.open,
+        high: bar.high,
+        low: bar.low,
+        close: bar.close,
+        color: c,
+        borderColor: c,
+        wickColor: c
+      };
+    });
+  }
+
   function getVolColor(bar) {
     if (!bar) return 'rgba(255, 255, 255, 0.85)';
     if (bar.close > bar.open) return 'rgba(239, 83, 80, 0.85)';
@@ -2081,7 +2097,7 @@ function initApp() {
 
   const candleSeries = chart.addCandlestickSeries({
     upColor: COLOR_UP, downColor: COLOR_DOWN, borderUpColor: COLOR_UP, borderDownColor: COLOR_DOWN,
-    borderColor: COLOR_FLAT, wickUpColor: COLOR_UP, wickDownColor: COLOR_DOWN, wickColor: COLOR_FLAT,
+    borderColor: COLOR_UP, wickUpColor: COLOR_UP, wickDownColor: COLOR_DOWN, wickColor: COLOR_UP,
     lastValueVisible: false, priceLineVisible: false
   });
   const volumeSeries = volChart.addHistogramSeries({ priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false });
@@ -3938,7 +3954,7 @@ function initApp() {
       res.data.forEach(c => mergedMap.set(c.time, c));
       const merged = Array.from(mergedMap.values()).sort((a, b) => a.time - b.time);
       lastCandles = merged;
-      candleSeries.setData(merged);
+      candleSeries.setData(toCandleSeriesData(merged));
       volumeSeries.setData(merged.map(c => ({ time: c.time, value: c.volume, color: getVolColor(c) })));
       deductSeries.setData(merged.map(c => ({ time: c.time, value: 0 })));
       applyIndicators(merged);
@@ -3986,7 +4002,7 @@ function initApp() {
       lastCandles = res.data;
       keyboardBarIndex = res.data.length - 1;
       activeSnapLabel = '';
-      candleSeries.setData(res.data);
+      candleSeries.setData(toCandleSeriesData(res.data));
       volumeSeries.setData(res.data.map(c => ({ time: c.time, value: c.volume, color: getVolColor(c) })));
       deductSeries.setData(res.data.map(c => ({ time: c.time, value: 0 })));
       applyIndicators(res.data);
