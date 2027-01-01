@@ -54,7 +54,13 @@
       gap: 3px;
       flex: 0 0 auto;
     }
-    .layer-btn {
+    .layer-tag-label {
+      font-size: 11px;
+      color: #9598a1;
+      margin-right: 2px;
+      user-select: none;
+    }
+    .layer-btn, .assign-layer-btn {
       min-width: 26px;
       height: 24px;
       padding: 0 7px;
@@ -66,28 +72,28 @@
       border: 1px solid #3c4252;
       transition: all 0.15s ease;
     }
-    .layer-btn:hover {
+    .layer-btn:hover, .assign-layer-btn:hover {
       background: #2f3647;
       color: #fff;
     }
-    .layer-btn.active {
+    .layer-btn.active, .assign-layer-btn.active {
       color: #fff;
       box-shadow: 0 0 6px rgba(255, 255, 255, 0.25);
     }
-    .layer-btn[data-layer="wave"].active {
+    .layer-btn[data-layer="wave"].active, .assign-layer-btn[data-layer="wave"].active {
       background: #2962ff;
       border-color: #648fff;
     }
-    .layer-btn[data-layer="pattern"].active {
+    .layer-btn[data-layer="pattern"].active, .assign-layer-btn[data-layer="pattern"].active {
       background: #ff9800;
       border-color: #ffc107;
       color: #131722;
     }
-    .layer-btn[data-layer="structure"].active {
+    .layer-btn[data-layer="structure"].active, .assign-layer-btn[data-layer="structure"].active {
       background: #00897b;
       border-color: #4db6ac;
     }
-    .layer-btn[data-layer="rank"].active {
+    .layer-btn[data-layer="rank"].active, .assign-layer-btn[data-layer="rank"].active {
       background: #9c27b0;
       border-color: #e040fb;
     }
@@ -138,9 +144,9 @@
       position: absolute;
       top: 10px;
       right: 86px;
-      width: 340px;
+      width: 365px;
       max-width: calc(100% - 100px);
-      max-height: 70%;
+      max-height: 72%;
       background: rgba(30, 34, 45, 0.96);
       border: 1px solid #363a45;
       border-radius: 6px;
@@ -152,9 +158,20 @@
     .panel-header { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; border-bottom: 1px solid #363a45; font-size: 13px; font-weight: bold; color: #fff; }
     .panel-actions { display: flex; gap: 6px; padding: 6px 10px; border-bottom: 1px solid #2a2e39; background: #181c27; flex-wrap: wrap; }
     #drawings-list { overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 5px; }
-    .draw-item { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 8px; background: #242834; border: 1px solid #363a45; border-radius: 4px; font-size: 12px; cursor: pointer; }
+    .draw-item { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 8px; background: #242834; border: 1px solid #363a45; border-radius: 4px; font-size: 12px; cursor: pointer; flex-wrap: wrap; }
     .draw-item.selected { border-color: #2962ff; background: #233154; }
-    .draw-item-info { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .draw-item-info { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .draw-item-layers { display: inline-flex; align-items: center; gap: 2px; }
+    .draw-layer-chip {
+      padding: 1px 5px;
+      font-size: 10.5px;
+      border-radius: 3px;
+      background: #1a1f2b;
+      color: #8c92a4;
+      border: 1px solid #363a45;
+      cursor: pointer;
+    }
+    .draw-layer-chip.active { background: #2962ff; color: #fff; border-color: #648fff; }
     .color-dot { width: 11px; height: 11px; border-radius: 50%; flex: 0 0 auto; border: 1px solid rgba(255,255,255,0.4); }
     .item-del-btn { background: #8e2430; color: #fff; border: none; padding: 2px 7px; border-radius: 3px; font-size: 11px; }
     .item-del-btn:hover { background: #ef5350; }
@@ -370,7 +387,7 @@
       h1 { font-size: 13px; }
       #status-badge { font-size: 11px; padding: 2px 6px; max-width: 135px; }
       select, input, button, label.chk { font-size: 11px; padding: 3px 5px; }
-      .layer-btn { min-width: 24px; height: 22px; padding: 0 6px; font-size: 11px; }
+      .layer-btn, .assign-layer-btn { min-width: 24px; height: 22px; padding: 0 6px; font-size: 11px; }
       select#symbol-select { max-width: 125px; }
       select#line-width-select { width: 64px; }
       input#custom-symbol { width: 78px; }
@@ -451,11 +468,11 @@
         <option value="1wk">週線K</option>
         <option value="1mo">月線K</option>
       </select>
-      <div id="layer-btns-group" class="layer-btns" title="多圖層獨立製圖（可單選切換或同時疊加）">
-        <button type="button" class="layer-btn" data-layer="wave" title="波圖層（可與其他圖層疊加）">波</button>
-        <button type="button" class="layer-btn" data-layer="pattern" title="型圖層（可與其他圖層疊加）">型</button>
-        <button type="button" class="layer-btn" data-layer="structure" title="結圖層（可與其他圖層疊加）">結</button>
-        <button type="button" class="layer-btn" data-layer="rank" title="排圖層（可與其他圖層疊加）">排</button>
+      <div id="layer-btns-group" class="layer-btns" title="畫面顯示篩選：全不選顯示預設畫面；可單選或同時疊加波/型/結/排">
+        <button type="button" class="layer-btn" data-layer="wave" title="波畫面（可與其他畫面疊加）">波</button>
+        <button type="button" class="layer-btn" data-layer="pattern" title="型畫面（可與其他畫面疊加）">型</button>
+        <button type="button" class="layer-btn" data-layer="structure" title="結畫面（可與其他畫面疊加）">結</button>
+        <button type="button" class="layer-btn" data-layer="rank" title="排畫面（可與其他畫面疊加）">排</button>
       </div>
       <span id="status-badge">⏳ 啟動中...</span>
     </div>
@@ -492,12 +509,19 @@
         <option value="measure">📏 起終點百分比/差值</option>
         <option value="textBox">💬 文字數字註記框</option>
       </select>
+      <div id="assign-layers-group" class="layer-btns" title="選擇此畫製線圖要歸屬在哪些畫面（可多選或全不選；僅限同一個時段）">
+        <span class="layer-tag-label">歸屬:</span>
+        <button type="button" class="assign-layer-btn" data-layer="wave" title="歸屬至波畫面">波</button>
+        <button type="button" class="assign-layer-btn" data-layer="pattern" title="歸屬至型畫面">型</button>
+        <button type="button" class="assign-layer-btn" data-layer="structure" title="歸屬至結畫面">結</button>
+        <button type="button" class="assign-layer-btn" data-layer="rank" title="歸屬至排畫面">排</button>
+      </div>
       <button id="draw-btn">➕ 畫圖</button>
       <input id="rect-ratios" type="text" value="0.333, 0.5, 0.6667" title="四方形倍數(由起點算，逗號分隔，按Enter即時更新)" placeholder="0.333,0.5,0.6667" />
       <button id="delete-selected-btn" class="danger" disabled title="刪除目前選取的線條/圖形 (Delete鍵)">❌ 刪選取</button>
       <button id="manage-list-btn" title="開啟繪圖清單">📋 清單</button>
       <button id="restore-labels-btn" title="回復所有被移動或刪除的主圖價格標籤">🏷️ 回復標籤</button>
-      <button id="clear-lines-btn" class="danger" title="清除全部雲端繪圖">🗑️ 全清</button>
+      <button id="clear-lines-btn" class="danger" title="清除目前顯示範圍的雲端繪圖">🗑️ 全清</button>
     </div>
   </header>
   <div id="charts-wrapper">
@@ -506,12 +530,12 @@
       <canvas id="draw-canvas"></canvas>
       <div id="drawings-panel">
         <div class="panel-header">
-          <span>📋 雲端繪圖管理（點選高亮 / 單筆刪除）</span>
+          <span>📋 雲端繪圖管理（點選高亮 / 歸屬切換）</span>
           <button id="close-panel-btn" style="padding:2px 6px;">✕</button>
         </div>
         <div class="panel-actions">
           <button id="del-checked-btn" class="danger" style="font-size:12px;">刪除已勾選</button>
-          <span style="font-size:11px; color:#9598a1; align-self:center;">拖曳移動；雙擊註記框可編輯</span>
+          <span style="font-size:11px; color:#9598a1; align-self:center;">拖曳移動；可點波/型/結/排切換歸屬</span>
         </div>
         <div id="drawings-list"></div>
       </div>
