@@ -2218,8 +2218,8 @@ function initApp() {
       const b18Data = [], zeroData = [];
       for (let i = 0; i < candles.length; i++) {
         const t = candles[i].time;
-        const v18_6 = (ma6[i] !== null && ma18[i] !== null && ma18[i] !== 0)
-          ? r2(((ma6[i] - ma18[i]) / ma18[i]) * 100)
+        const v18_6 = (ma6[i] !== null && ma18[i] !== null && ma6[i] !== 0)
+          ? r2(((ma6[i] - ma18[i]) / ma6[i]) * 100)
           : null;
         if (v18_6 !== null) b18Data.push({ time: t, value: v18_6 });
         zeroData.push({ time: t, value: 0 });
