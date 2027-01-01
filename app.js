@@ -3895,7 +3895,7 @@ function initApp() {
       ? ` <span style="color:${activeSnapLabel ? '#ffeb3b' : '#90caf9'}">游標:${activeCursorPrice}</span>`
       : '';
     const renderOhlcItem = (key, label, val) => activeSnapLabel === key
-      ? `<strong style="color:#ffeb3b">${label}:${val}(吸附)</strong>`
+      ? `<strong style="color:#ffeb3b">${label}:${val}(★)</strong>`
       : `<span style="color:${clr}">${label}:${val}</span>`;
     const ohlcHtml = [
       renderOhlcItem('開', '開', bar.open),
@@ -3910,7 +3910,7 @@ function initApp() {
     const bbHtml = toggleBb.checked && info?.bb
       ? ` <span style="color:#2962ff">BB上:${info.bb.up}</span> <span style="color:#ef5350">中:${info.bb.mid}</span> <span style="color:#2962ff">下:${info.bb.low}</span>`
       : '';
-    const metricsHtml = `  <span style="color:#cfd8dc">實體:${m.bodyPct}  影線比:${m.shadowRatio}  振幅:${m.rangePct}  上下影:${m.upperLowerShadowRatio}</span>`;
+    const metricsHtml = `  <span style="color:#cfd8dc">實體:${m.bodyPct}  影線比:${m.shadowRatio}  高低差%:${m.rangePct}  上下影:${m.upperLowerShadowRatio}</span>`;
     ohlcLegend.innerHTML = `<strong style="color:#fff">${currentName}</strong> (${currentSymbol}) <span style="color:#9598a1">${fmtTime(bar.time)}</span>${cursorHtml} ${ohlcHtml}${metricsHtml}${maHtml}${bbHtml}`;
 
     const volClr = getVolColor(bar);
