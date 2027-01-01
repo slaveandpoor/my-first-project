@@ -106,12 +106,12 @@ function initApp() {
   const noteCancelBtn = document.getElementById('note-cancel-btn');
   const noteConfirmBtn = document.getElementById('note-confirm-btn');
 
-  // ===== 多圖層歸屬狀態（波 / 型 / 結 / 排；支援多選歸屬或全不選預設畫面；僅限同一個時段）=====
+  // ===== 多圖層歸屬狀態（波 / 型 / 結 / 排；支援重疊顯示與既有歸屬重疊；新增僅單一畫面）=====
   const LAYER_KEYS = ['wave', 'pattern', 'structure', 'rank'];
   const LAYER_LABELS = { wave: '波', pattern: '型', structure: '結', rank: '排' };
   const LAYER_COLORS = { wave: '#2962ff', pattern: '#ff9800', structure: '#00897b', rank: '#e040fb' };
-  const activeLayers = new Set();          // 左側畫面篩選：空集合代表「全不選（預設畫面）」
-  const draftAssignLayers = new Set();     // 新增繪圖時欲歸屬的畫面（可 0~4 個）
+  const activeLayers = new Set();          // 左側畫面篩選：空集合代表「全不選（預設畫面）」；2 種以上可重疊顯示
+  const draftAssignLayers = new Set();     // 新增繪圖單一畫面歸屬（0 或 1 個）
 
   function normalizeItemLayers(item) {
     if (!item) return [];
@@ -138,6 +138,20 @@ function initApp() {
     return LAYER_KEYS.filter(k => activeLayers.has(k));
   }
 
+  function getSingleScreenKeyForDrawing() {
+    if (activeLayers.size === 1) return getActiveLayerFilterList()[0];
+    if (activeLayers.size === 0) return null;
+    if (draftAssignLayers.size === 1) return LAYER_KEYS.find(k => draftAssignLayers.has(k)) || null;
+    return getActiveLayerFilterList()[0] || null;
+  }
+
+  function syncDraftToSingleScreenFromActive() {
+    draftAssignLayers.clear();
+    if (activeLayers.size === 1) {
+      draftAssignLayers.add(getActiveLayerFilterList()[0]);
+    }
+  }
+
   function getItemLayerBadgeText(item) {
     const layers = normalizeItemLayers(item);
     if (!layers.length) return '[預設] ';
@@ -145,7 +159,8 @@ function initApp() {
   }
 
   function buildLayerPayloadForNewItem() {
-    const layers = LAYER_KEYS.filter(k => draftAssignLayers.has(k));
+    const key = getSingleScreenKeyForDrawing();
+    const layers = key ? [key] : [];
     return {
       layers,
       layer: layers[0] || 'base'
@@ -202,6 +217,21 @@ function initApp() {
     renderDrawingsList();
     updateStatusText();
     await persistCurrentDrawingsAndLabels();
+  }
+
+  function exitDrawMode(reasonText = '') {
+    isDrawMode = false;
+    pendingPoint = null;
+    hoverPoint = null;
+    drawBtn.classList.remove('active');
+    drawBtn.textContent = '➕ 畫圖';
+    renderDrawings();
+    if (reasonText) {
+      statusBadge.style.color = '#90caf9';
+      statusBadge.textContent = reasonText;
+    } else {
+      updateStatusText();
+    }
   }
 
   if (chartsWrapper) {
@@ -376,13 +406,26 @@ function initApp() {
     document.body.appendChild(mobileCycleBar);
   }
 
-  // ===== 綁定左側「波 / 型 / 結 / 排」畫面篩選按鈕 =====
+  // ===== 綁定左側「波 / 型 / 結 / 排」畫面篩選按鈕（支援 2 種以上重疊顯示；畫圖時鎖定單一畫面）=====
   layerButtons.forEach(btn => {
     btn.addEventListener('click', () => {
       const key = btn.dataset.layer;
       if (!LAYER_KEYS.includes(key)) return;
       if (activeLayers.has(key)) activeLayers.delete(key);
       else activeLayers.add(key);
+
+      if (isDrawMode) {
+        if (activeLayers.size <= 1) {
+          syncDraftToSingleScreenFromActive();
+        } else {
+          draftAssignLayers.clear();
+          draftAssignLayers.add(key);
+        }
+        pendingPoint = null;
+        hoverPoint = null;
+      } else {
+        syncDraftToSingleScreenFromActive();
+      }
 
       if (selectedTarget && selectedTarget.kind !== 'marker') {
         const list = selectedTarget.kind === 'line' ? cloudLines : cloudShapes;
@@ -394,8 +437,6 @@ function initApp() {
         }
       }
       hoveredTarget = null;
-      pendingPoint = null;
-      hoverPoint = null;
 
       syncLayerButtonsUI();
       rebuildVisiblePriceLines();
@@ -405,7 +446,7 @@ function initApp() {
     });
   });
 
-  // ===== 綁定「歸屬：波 / 型 / 結 / 排」多選按鈕（新增時設定歸屬，選取時即時更新歸屬）=====
+  // ===== 綁定「歸屬：波 / 型 / 結 / 排」按鈕（選取既有物件時可重疊；未選取時切換單一畫圖畫面）=====
   assignLayerButtons.forEach(btn => {
     btn.addEventListener('click', async () => {
       const key = btn.dataset.layer;
@@ -414,9 +455,28 @@ function initApp() {
         await toggleItemLayerAssignment(selectedTarget.kind, selectedTarget.index, key);
         return;
       }
-      if (draftAssignLayers.has(key)) draftAssignLayers.delete(key);
-      else draftAssignLayers.add(key);
+      const alreadyOnlyThis = draftAssignLayers.size === 1 && draftAssignLayers.has(key);
+      activeLayers.clear();
+      draftAssignLayers.clear();
+      if (!alreadyOnlyThis) {
+        activeLayers.add(key);
+        draftAssignLayers.add(key);
+      }
+      pendingPoint = null;
+      hoverPoint = null;
+      if (selectedTarget && selectedTarget.kind !== 'marker') {
+        const list = selectedTarget.kind === 'line' ? cloudLines : cloudShapes;
+        const targetItem = list[selectedTarget.index];
+        if (!targetItem || !isItemVisibleInCurrentView(targetItem)) {
+          selectedTarget = null;
+          mobileArmedTarget = null;
+          if (deleteSelectedBtn) deleteSelectedBtn.disabled = true;
+        }
+      }
       syncLayerButtonsUI();
+      rebuildVisiblePriceLines();
+      renderDrawings();
+      renderDrawingsList();
       updateStatusText();
     });
   });
@@ -3614,6 +3674,11 @@ function initApp() {
   function handleGlobalKeyDown(e) {
     const tag = e.target?.tagName;
     if (textModalBackdrop.classList.contains('open')) return;
+    if (e.key === 'Escape' && isDrawMode) {
+      e.preventDefault();
+      exitDrawMode('✏️ 已按 ESC 取消畫圖模式');
+      return;
+    }
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undoLastAction(); return; }
@@ -3687,8 +3752,8 @@ function initApp() {
     const visibleShapesCount = cloudShapes.filter(s => isItemVisibleInCurrentView(s)).length;
     const viewFilterNames = getActiveLayerFilterList();
     const viewDesc = viewFilterNames.length ? viewFilterNames.map(k => LAYER_LABELS[k]).join('+') : '預設(全不選)';
-    const assignNames = LAYER_KEYS.filter(k => draftAssignLayers.has(k));
-    const assignDesc = assignNames.length ? assignNames.map(k => LAYER_LABELS[k]).join('+') : '預設(全不選)';
+    const assignKey = getSingleScreenKeyForDrawing();
+    const assignDesc = assignKey ? LAYER_LABELS[assignKey] : '預設';
     let selText = '';
     if (selectedTarget?.kind === 'marker') selText = ` | 已選:${MARKER_LABELS[selectedTarget.markerKey] || '標籤'}`;
     else if (selectedTarget?.kind === 'line') selText = ` | 已選:水平線#${selectedTarget.index + 1}`;
@@ -3696,7 +3761,7 @@ function initApp() {
       const s = cloudShapes[selectedTarget.index];
       selText = ` | 已選:${SHAPE_LABELS[s?.type] || '圖形'}#${selectedTarget.index + 1}`;
     }
-    const drawHint = isDrawMode ? ' | ✏️ 連續畫線中(再按取消)' : '';
+    const drawHint = isDrawMode ? ' | ✏️ 連續畫線中(ESC/再按取消)' : '';
     statusBadge.textContent = `✅ ${currentName} [${TF_NAMES[currentInterval] || currentInterval}] | 畫面:${viewDesc} | 歸屬:${assignDesc} | 線${visibleLinesCount}/形${visibleShapesCount}${selText}${drawHint}`;
   }
 
@@ -3746,7 +3811,7 @@ function initApp() {
         chip.type = 'button';
         chip.className = 'draw-layer-chip' + (entry.layers.includes(lk) ? ' active' : '');
         chip.textContent = LAYER_LABELS[lk];
-        chip.title = `切換歸屬「${LAYER_LABELS[lk]}」畫面`;
+        chip.title = `切換歸屬「${LAYER_LABELS[lk]}」畫面（可重疊）`;
         chip.onclick = async e => {
           e.stopPropagation();
           await toggleItemLayerAssignment(entry.kind, entry.index, lk);
@@ -3950,7 +4015,7 @@ function initApp() {
       pushUndoSnapshot();
       await docRef.set({ interval: currentInterval, lines: firebase.firestore.FieldValue.arrayUnion({ price: snapped.price, color, lineWidth, interval: currentInterval, ...layerPayload }) }, { merge: true });
       pendingPoint = null; hoverPoint = null;
-      statusBadge.textContent = `✏️ 已建立水平切線 @ ${snapped.price}（連續畫線中，再按「取消畫圖」結束）`;
+      statusBadge.textContent = `✏️ 已建立水平切線 @ ${snapped.price}（連續畫線中，ESC/再按取消）`;
       renderDrawings();
       return;
     }
@@ -3958,7 +4023,7 @@ function initApp() {
       pushUndoSnapshot();
       await docRef.set({ interval: currentInterval, shapes: firebase.firestore.FieldValue.arrayUnion({ id: Date.now(), interval: currentInterval, ...layerPayload, type: 'vline', p1: { logical: snapped.logical, time: snapped.time, price: snapped.price }, color, lineWidth }) }, { merge: true });
       pendingPoint = null; hoverPoint = null;
-      statusBadge.textContent = `✏️ 已建立垂直切線（連續畫線中，再按「取消畫圖」結束）`;
+      statusBadge.textContent = `✏️ 已建立垂直切線（連續畫線中，ESC/再按取消）`;
       renderDrawings();
       return;
     }
@@ -3982,21 +4047,31 @@ function initApp() {
     else if (tool === 'trend' || tool === 'ray') { shapeData.p1LabelHidden = true; shapeData.p2LabelHidden = true; }
     else if (tool === 'measure') { shapeData.labelHidden = false; shapeData.p1LabelHidden = true; shapeData.p2LabelHidden = true; }
     await docRef.set({ interval: currentInterval, shapes: firebase.firestore.FieldValue.arrayUnion(shapeData) }, { merge: true });
-    statusBadge.textContent = `✏️ 已建立${SHAPE_LABELS[tool]}（連續畫線中，再按「取消畫圖」結束）`;
+    statusBadge.textContent = `✏️ 已建立${SHAPE_LABELS[tool]}（連續畫線中，ESC/再按取消）`;
   });
 
   drawBtn.onclick = () => {
-    isDrawMode = !isDrawMode; pendingPoint = null; hoverPoint = null;
-    drawBtn.classList.toggle('active', isDrawMode);
-    drawBtn.textContent = isDrawMode ? '✖ 取消畫圖' : '➕ 畫圖';
     if (isDrawMode) {
-      const tool = drawToolSelect.value;
-      const assignNames = LAYER_KEYS.filter(k => draftAssignLayers.has(k));
-      const assignDesc = assignNames.length ? assignNames.map(k => LAYER_LABELS[k]).join('+') : '預設(全不選)';
-      statusBadge.textContent = (tool === 'hline' || tool === 'vline')
-        ? `✏️ 歸屬[${assignDesc}] 連續點擊建立${SHAPE_LABELS[tool]}（再按取消）`
-        : `✏️ 歸屬[${assignDesc}] [${SHAPE_LABELS[tool]}] 連續畫線中，請點選第 1 點`;
-    } else updateStatusText();
+      exitDrawMode();
+      return;
+    }
+    isDrawMode = true; pendingPoint = null; hoverPoint = null;
+    if (activeLayers.size <= 1) {
+      syncDraftToSingleScreenFromActive();
+    } else {
+      const singleKey = getSingleScreenKeyForDrawing();
+      draftAssignLayers.clear();
+      if (singleKey) draftAssignLayers.add(singleKey);
+    }
+    syncLayerButtonsUI();
+    drawBtn.classList.add('active');
+    drawBtn.textContent = '✖ 取消畫圖';
+    const tool = drawToolSelect.value;
+    const assignKey = getSingleScreenKeyForDrawing();
+    const assignDesc = assignKey ? LAYER_LABELS[assignKey] : '預設';
+    statusBadge.textContent = (tool === 'hline' || tool === 'vline')
+      ? `✏️ 歸屬[${assignDesc}] 連續點擊建立${SHAPE_LABELS[tool]}（ESC/再按取消）`
+      : `✏️ 歸屬[${assignDesc}] [${SHAPE_LABELS[tool]}] 連續畫線中，請點選第 1 點`;
     renderDrawings();
   };
 
@@ -4180,58 +4255,68 @@ function initApp() {
     const newEntry = { symbol: resolvedSym, label: customLabel };
 
     if (existingIdx !== -1) {
-      targetGrp.items[existingIdx] = newEntry;
+      targetGrp.items.splice(existingIdx, 1);
       if (pendingInsertAfterIndex !== null) {
-        const [moved] = targetGrp.items.splice(existingIdx, 1);
-        const insertAt = Math.min(targetGrp.items.length, pendingInsertAfterIndex + (existingIdx < pendingInsertAfterIndex ? 0 : 1));
-        targetGrp.items.splice(insertAt, 0, moved);
+        const adjusted = existingIdx < pendingInsertAfterIndex ? pendingInsertAfterIndex - 1 : pendingInsertAfterIndex;
+        const insertAt = Math.max(0, Math.min(targetGrp.items.length, adjusted + 1));
+        targetGrp.items.splice(insertAt, 0, newEntry);
+      } else {
+        targetGrp.items.push(newEntry);
       }
-    } else if (pendingInsertAfterIndex !== null && pendingInsertAfterIndex >= 0 && pendingInsertAfterIndex < targetGrp.items.length) {
-      targetGrp.items.splice(pendingInsertAfterIndex + 1, 0, newEntry);
+    } else if (pendingInsertAfterIndex !== null) {
+      const insertAt = Math.max(0, Math.min(targetGrp.items.length, pendingInsertAfterIndex + 1));
+      targetGrp.items.splice(insertAt, 0, newEntry);
     } else {
       targetGrp.items.push(newEntry);
     }
 
-    pendingInsertAfterIndex = null; wlAddSymInput.value = ''; wlAddNameInput.value = '';
-    if (wlLookupHint) wlLookupHint.textContent = `✅ 已更新「${targetGrp.name}」：${customLabel} (${resolvedSym})`;
+    if (normalizeSymbolCode(currentSymbol) === resolvedSym) {
+      currentName = customLabel; if (lastCandles.length) updateLegends(lastCandles.at(-1)); updateStatusText();
+    }
+    const insertedAfterAnchor = pendingInsertAfterIndex !== null ? targetGrp.items[Math.max(0, pendingInsertAfterIndex)] : null;
+    pendingInsertAfterIndex = null;
+    wlAddSymInput.value = ''; wlAddNameInput.value = '';
+    if (wlLookupHint) {
+      wlLookupHint.textContent = insertedAfterAnchor
+        ? `✅ 已於「${targetGrp.name}」第 ${targetGrp.items.findIndex(x => x.symbol === resolvedSym) + 1} 檔插入 ${customLabel} (${resolvedSym})`
+        : `✅ 已加入「${targetGrp.name}」：${customLabel} (${resolvedSym})`;
+    }
     await saveWatchlistGroups();
   };
 
-  async function initWatchlistFromCloud() {
+  (async function initWatchlistFromCloud() {
     try {
       const [wlDoc, orderDoc] = await Promise.all([
         db.collection('user_settings').doc('watchlist_groups_v1').get(),
         db.collection('user_settings').doc('unified_group_order_v1').get()
       ]);
-      if (orderDoc.exists && Array.isArray(orderDoc.data()?.order) && orderDoc.data().order.length) {
-        unifiedGroupOrder = orderDoc.data().order.filter(Boolean); saveLocalUnifiedOrder();
-      }
-      if (wlDoc.exists && Array.isArray(wlDoc.data()?.groups)) {
+      if (wlDoc.exists && Array.isArray(wlDoc.data()?.groups) && wlDoc.data().groups.length) {
         watchlistGroups = wlDoc.data().groups;
       } else {
-        const legacyDoc = await db.collection('user_settings').doc('favorites').get();
-        const legacyMap = legacyDoc.exists ? (legacyDoc.data()?.items || {}) : {};
-        const entries = Object.entries(legacyMap);
-        watchlistGroups = entries.length
-          ? [{ id: 'grp_default', name: '我的自選', items: entries.map(([symbol, label]) => ({ symbol, label })) }]
-          : cloneDefaultWatchlist();
-        await db.collection('user_settings').doc('watchlist_groups_v1').set({ groups: watchlistGroups, updatedAt: Date.now() }, { merge: true });
+        const legacyFavSnap = await db.collection('user_favorites').get();
+        const legacyItems = [];
+        legacyFavSnap.forEach(doc => {
+          const d = doc.data() || {};
+          const sym = normalizeSymbolCode(d.symbol || doc.id);
+          if (sym) legacyItems.push({ symbol: sym, label: d.label || sym });
+        });
+        if (legacyItems.length) {
+          watchlistGroups = [{ id: 'grp_default', name: '我的自選', items: legacyItems }];
+          await saveWatchlistGroups();
+        }
       }
-      buildBuiltinMarketGroups(); favMap = getFlatFavMap(); saveLocalWatchlist();
-      renderWatchlistDropdown(); renderGroupSwitcherBar();
-      if (watchlistBackdrop?.classList.contains('open')) renderWatchlistManagerModal();
-      const matchedWl = findWatchlistItem(currentSymbol);
-      if (matchedWl?.item?.label) {
-        currentName = matchedWl.item.label;
-        if (lastCandles.length) updateLegends(lastCandles.at(-1));
-        updateStatusText();
+      if (orderDoc.exists && Array.isArray(orderDoc.data()?.order) && orderDoc.data().order.length) {
+        unifiedGroupOrder = orderDoc.data().order;
+        saveLocalUnifiedOrder();
       }
-    } catch (e) { console.warn('載入自選分類失敗:', e); }
-    finally {
-      if (!watchlistInitialized) { watchlistInitialized = true; switchSymbol(currentSymbol); }
+    } catch (e) {
+      console.warn('讀取雲端自選分類失敗，使用本機快取:', e);
     }
-  }
-
-  applyResponsiveChartOpts();
-  initWatchlistFromCloud();
+    favMap = getFlatFavMap();
+    if (unifiedGroupOrder.length) syncGroupArraysFromUnifiedList(getOrderedAllGroups());
+    renderWatchlistDropdown();
+    renderGroupSwitcherBar();
+    watchlistInitialized = true;
+    switchSymbol(currentSymbol);
+  })();
 }
