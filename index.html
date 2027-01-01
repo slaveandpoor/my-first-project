@@ -1,624 +1,586 @@
 <!DOCTYPE html>
-<html lang="zh-TW">
+<html lang="zh-Hant">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>自行研究系統</title>
+  <title>雲端看盤與畫圖系統（多圖層 + 自選分類）</title>
   <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    html, body { width: 100vw; height: 100dvh; overflow: hidden; background: #131722; color: #d1d4dc; font-family: sans-serif; display: flex; flex-direction: column; }
-    header {
-      flex: 0 0 auto;
-      min-height: 46px;
-      display: flex;
-      align-items: center;
-      justify-content: flex-start;
-      padding: 4px 10px;
-      background: #1e222d;
-      border-bottom: 1px solid #2a2e39;
-      gap: 10px;
-      overflow-x: auto;
-      overflow-y: hidden;
-      cursor: grab;
-      scrollbar-width: thin;
-      scrollbar-color: #3c4252 #1e222d;
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: #131722;
+      color: #e0e3eb;
+      font-family: "Microsoft JhengHei", "PingFang TC", -apple-system, BlinkMacSystemFont, sans-serif;
+      overflow: hidden;
     }
-    header.dragging-pan { cursor: grabbing; user-select: none; }
-    header::-webkit-scrollbar { height: 5px; }
-    header::-webkit-scrollbar-track { background: #1e222d; }
-    header::-webkit-scrollbar-thumb { background: #3c4252; border-radius: 3px; }
-    header::-webkit-scrollbar-thumb:hover { background: #4e566b; }
-    .group { display: flex; align-items: center; gap: 5px; flex-wrap: nowrap; flex: 0 0 auto; min-width: 0; }
-    .group > * { flex: 0 0 auto; }
-    h1 { font-size: 14px; color: #fff; white-space: nowrap; }
-    #status-badge { font-size: 12px; padding: 3px 8px; border-radius: 4px; background: #2a2e39; color: #4caf50; max-width: 210px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    select, input, button { background: #2a2e39; color: #d1d4dc; border: 1px solid #363a45; padding: 3px 6px; border-radius: 4px; font-size: 12px; white-space: nowrap; }
-    select#symbol-select { max-width: 175px; }
-    select#layer-assign-select { max-width: 112px; }
-    select#line-width-select { width: 72px; }
-    input#custom-symbol { width: 105px; }
-    input#rect-ratios { width: 110px; font-size: 11px; }
-    input[type="color"] { width: 28px; height: 24px; padding: 1px; cursor: pointer; }
-    button { cursor: pointer; }
-    button.active { background: #2962ff; color: #fff; border-color: #2962ff; }
-    button.danger { background: #b22833; color: #fff; }
-    button.primary { background: #2962ff; color: #fff; border-color: #2962ff; }
-    button:disabled { opacity: 0.45; cursor: not-allowed; }
-    #restore-labels-btn { color: #ffeb3b; border-color: #4a5268; }
-    label.chk { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; background: #2a2e39; border: 1px solid #363a45; padding: 3px 6px; border-radius: 4px; cursor: pointer; user-select: none; white-space: nowrap; }
-    label.chk input { width: auto; margin: 0; }
-
-    /* 多圖層按鈕群組（波 / 型 / 結 / 排） */
-    .layer-btns {
+    #app-shell {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100%;
+    }
+    #toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      background: #1a1f2e;
+      border-bottom: 1px solid #2a2e39;
+      z-index: 30;
+      flex: 0 0 auto;
+    }
+    #toolbar select,
+    #toolbar input[type="text"],
+    #toolbar button {
+      background: #222838;
+      color: #e0e3eb;
+      border: 1px solid #363c4e;
+      border-radius: 5px;
+      padding: 4px 8px;
+      font-size: 12px;
+      line-height: 1.3;
+      cursor: pointer;
+    }
+    #toolbar input[type="text"] {
+      cursor: text;
+    }
+    #toolbar input[type="color"] {
+      width: 28px;
+      height: 24px;
+      padding: 0;
+      border: 1px solid #363c4e;
+      border-radius: 4px;
+      background: transparent;
+      cursor: pointer;
+    }
+    #toolbar button:hover:not(:disabled) {
+      background: #2c3448;
+      border-color: #4f5b7a;
+    }
+    #toolbar button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    #toolbar button.active {
+      background: #2962ff;
+      border-color: #5b86ff;
+      color: #fff;
+      font-weight: 700;
+    }
+    #layer-btns-group {
       display: inline-flex;
       align-items: center;
       gap: 3px;
-      flex: 0 0 auto;
+      padding: 2px 4px;
+      background: #131722;
+      border: 1px solid #2f3648;
+      border-radius: 6px;
     }
-    .layer-btn {
-      min-width: 26px;
-      height: 24px;
-      padding: 0 7px;
+    #layer-btns-group .layer-btn {
+      padding: 3px 7px;
       font-size: 12px;
       font-weight: 700;
       border-radius: 4px;
-      background: #242936;
-      color: #b2b5be;
-      border: 1px solid #3c4252;
-      transition: all 0.15s ease;
     }
-    .layer-btn:hover {
-      background: #2f3647;
-      color: #fff;
-    }
-    .layer-btn.active {
-      color: #fff;
-      box-shadow: 0 0 6px rgba(255, 255, 255, 0.25);
-    }
-    .layer-btn[data-layer="wave"].active {
+    #layer-btns-group .layer-btn.active {
       background: #2962ff;
-      border-color: #648fff;
+      border-color: #6b93ff;
+      color: #fff;
     }
-    .layer-btn[data-layer="pattern"].active {
-      background: #ff9800;
-      border-color: #ffc107;
-      color: #131722;
+    .toolbar-sep {
+      width: 1px;
+      height: 18px;
+      background: #2e3548;
+      margin: 0 2px;
     }
-    .layer-btn[data-layer="structure"].active {
-      background: #00897b;
-      border-color: #4db6ac;
+    .chk-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      font-size: 12px;
+      color: #cfd8dc;
+      cursor: pointer;
+      user-select: none;
     }
-    .layer-btn[data-layer="rank"].active {
-      background: #9c27b0;
-      border-color: #e040fb;
+    #status-badge {
+      margin-left: auto;
+      font-size: 12px;
+      color: #90caf9;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 420px;
     }
-
-    #charts-wrapper { flex: 1 1 auto; display: flex; flex-direction: column; width: 100%; min-height: 0; overflow: hidden; }
-    #chart-container { flex: 3.4 1 0; width: 100%; min-height: 70px; position: relative; touch-action: none; }
-    #draw-canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 6; pointer-events: none; }
-    #volume-container { flex: 1 1 0; width: 100%; min-height: 45px; position: relative; touch-action: none; }
-    #sub-indicator-container { flex: 1.25 1 0; width: 100%; min-height: 45px; position: relative; touch-action: none; }
-
-    .pane-resizer {
-      flex: 0 0 6px;
-      height: 6px;
-      width: 100%;
-      background: #1e222d;
-      border-top: 1px solid #363a45;
-      border-bottom: 1px solid #363a45;
-      cursor: ns-resize;
+    #charts-wrapper {
       position: relative;
-      z-index: 15;
-      touch-action: none;
-      transition: background 0.15s;
+      flex: 1 1 auto;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      background: #131722;
     }
-    .pane-resizer::after {
-      content: "";
+    #chart-container {
+      position: relative;
+      width: 100%;
+      flex: 3.4 1 0;
+      min-height: 70px;
+    }
+    #draw-canvas {
       position: absolute;
-      left: 50%;
-      top: 50%;
-      transform: translate(-50%, -50%);
-      width: 36px;
-      height: 2px;
-      border-radius: 2px;
-      background: #5d606b;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 15;
     }
-    .pane-resizer:hover, .pane-resizer.dragging {
+    .pane-legend {
+      position: absolute;
+      top: 6px;
+      left: 8px;
+      z-index: 22;
+      font-size: 11px;
+      line-height: 1.45;
+      padding: 3px 7px;
+      background: #131722;
+      border-radius: 4px;
+      pointer-events: none;
+      user-select: none;
+    }
+    .pane-resizer {
+      height: 5px;
+      width: 100%;
+      background: #1f2433;
+      border-top: 1px solid #2a2e39;
+      border-bottom: 1px solid #2a2e39;
+      cursor: ns-resize;
+      flex: 0 0 auto;
+      z-index: 25;
+    }
+    .pane-resizer:hover,
+    .pane-resizer.dragging {
       background: #2962ff;
     }
-    .pane-resizer:hover::after, .pane-resizer.dragging::after {
-      background: #ffffff;
+    #volume-container {
+      position: relative;
+      width: 100%;
+      flex: 1 1 0;
+      min-height: 45px;
     }
-
-    #ohlc-legend { position: absolute; top: 8px; left: 10px; z-index: 10; font-size: 12px; background: rgba(19, 23, 34, 0.84); padding: 5px 9px; border-radius: 4px; pointer-events: none; line-height: 1.5; max-width: calc(100% - 92px); }
-    #vol-legend { position: absolute; top: 4px; left: 10px; z-index: 10; font-size: 12px; background: rgba(19, 23, 34, 0.84); padding: 2px 8px; border-radius: 4px; pointer-events: none; color: #9598a1; max-width: calc(100% - 92px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    #sub-legend { position: absolute; top: 4px; left: 10px; z-index: 10; font-size: 12px; background: rgba(19, 23, 34, 0.84); padding: 2px 8px; border-radius: 4px; pointer-events: none; color: #d1d4dc; max-width: calc(100% - 92px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-
+    #sub-indicator-container {
+      position: relative;
+      width: 100%;
+      flex: 1.25 1 0;
+      min-height: 45px;
+    }
+    /* 繪圖清單側邊面板 */
     #drawings-panel {
       display: none;
-      position: absolute;
-      top: 10px;
-      right: 86px;
+      position: fixed;
+      top: 46px;
+      right: 10px;
       width: 340px;
-      max-width: calc(100% - 100px);
-      max-height: 70%;
-      background: rgba(30, 34, 45, 0.96);
-      border: 1px solid #363a45;
-      border-radius: 6px;
-      z-index: 20;
+      max-width: calc(100vw - 20px);
+      max-height: calc(100vh - 68px);
+      background: #1a1f2e;
+      border: 1px solid #363c4e;
+      border-radius: 8px;
+      z-index: 50;
       flex-direction: column;
-      box-shadow: 0 8px 24px rgba(0,0,0,0.55);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
     }
-    #drawings-panel.open { display: flex; }
-    .panel-header { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; border-bottom: 1px solid #363a45; font-size: 13px; font-weight: bold; color: #fff; }
-    .panel-actions { display: flex; gap: 6px; padding: 6px 10px; border-bottom: 1px solid #2a2e39; background: #181c27; flex-wrap: wrap; }
-    #drawings-list { overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 5px; }
-    .draw-item { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 8px; background: #242834; border: 1px solid #363a45; border-radius: 4px; font-size: 12px; cursor: pointer; }
-    .draw-item.selected { border-color: #2962ff; background: #233154; }
-    .draw-item-info { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .color-dot { width: 11px; height: 11px; border-radius: 50%; flex: 0 0 auto; border: 1px solid rgba(255,255,255,0.4); }
-    .item-del-btn { background: #8e2430; color: #fff; border: none; padding: 2px 7px; border-radius: 3px; font-size: 11px; }
-    .item-del-btn:hover { background: #ef5350; }
-
-    /* 自選名單分類、排序、命名管理視窗（含穩定上下滾輪） */
-    #watchlist-modal-backdrop {
+    #drawings-panel.open {
+      display: flex;
+    }
+    .panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 12px;
+      border-bottom: 1px solid #2a2e39;
+      font-size: 13px;
+      font-weight: 700;
+    }
+    #drawings-list {
+      flex: 1 1 auto;
+      overflow-y: auto;
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .draw-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 6px 8px;
+      background: #222838;
+      border: 1px solid #2f3648;
+      border-radius: 5px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .draw-item.selected {
+      border-color: #2962ff;
+      background: #273352;
+    }
+    .draw-item-info {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .color-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      flex: 0 0 auto;
+    }
+    .item-del-btn {
+      background: #4a2328;
+      color: #ff8a80;
+      border: 1px solid #7d363f;
+      border-radius: 4px;
+      padding: 2px 6px;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .panel-footer {
+      display: flex;
+      justify-content: space-between;
+      padding: 8px 10px;
+      border-top: 1px solid #2a2e39;
+    }
+    /* Modal 共用樣式 */
+    .modal-backdrop {
       display: none;
       position: fixed;
       inset: 0;
       background: rgba(0, 0, 0, 0.65);
-      z-index: 9999;
+      z-index: 80;
       align-items: center;
       justify-content: center;
       padding: 14px;
-      pointer-events: auto;
     }
-    #watchlist-modal-backdrop.open { display: flex; }
-    #watchlist-modal {
-      width: 680px;
-      max-width: 100%;
-      height: 86dvh;
-      max-height: 86dvh;
-      background: #1e222d;
-      border: 1px solid #363a45;
-      border-radius: 8px;
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.72);
+    .modal-backdrop.open {
       display: flex;
-      flex-direction: column;
+    }
+    .modal-card {
+      width: 780px;
+      max-width: 96vw;
+      max-height: 88vh;
       overflow-y: auto;
-      -webkit-overflow-scrolling: touch;
-      overscroll-behavior: contain;
-      pointer-events: auto;
+      background: #1a1f2e;
+      border: 1px solid #3c455c;
+      border-radius: 10px;
+      padding: 14px 16px;
+      box-shadow: 0 14px 40px rgba(0, 0, 0, 0.65);
     }
-    .wl-header, .wl-toolbar {
-      flex: 0 0 auto;
+    .modal-card.narrow {
+      width: 460px;
     }
-    .wl-header {
+    .modal-head {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 10px 14px;
-      background: #181c27;
-      border-bottom: 1px solid #363a45;
-      font-size: 14px;
-      font-weight: bold;
-      color: #fff;
-      position: sticky;
-      top: 0;
-      z-index: 2;
+      margin-bottom: 12px;
+      font-size: 15px;
+      font-weight: 700;
     }
-    .wl-toolbar {
+    .wl-row {
       display: flex;
       flex-wrap: wrap;
       gap: 6px;
-      padding: 10px 14px;
-      background: #242834;
-      border-bottom: 1px solid #363a45;
+      margin-bottom: 10px;
       align-items: center;
     }
-    .wl-toolbar input { background: #131722; }
-    .wl-lookup-hint {
-      font-size: 11px;
-      color: #90caf9;
-      min-height: 16px;
+    .wl-row input,
+    .wl-row select,
+    .wl-mini-btn {
+      background: #131722;
+      color: #e0e3eb;
+      border: 1px solid #363c4e;
+      border-radius: 5px;
+      padding: 5px 8px;
+      font-size: 12px;
+      cursor: pointer;
     }
-    .wl-body {
-      flex: 1 0 auto;
-      overflow: visible;
-      padding: 12px 14px 28px;
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
+    .wl-row input {
+      cursor: text;
+    }
+    .wl-mini-btn.danger {
+      background: #472026;
+      color: #ff8a80;
+      border-color: #7d363f;
     }
     .wl-group-card {
-      background: #181c27;
-      border: 1px solid #363a45;
-      border-radius: 6px;
-      overflow: hidden;
-      flex: 0 0 auto;
+      background: #131722;
+      border: 1px solid #2b3142;
+      border-radius: 8px;
+      padding: 10px;
+      margin-bottom: 10px;
     }
     .wl-group-head {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       gap: 6px;
-      padding: 8px 10px;
-      background: #252a38;
-      border-bottom: 1px solid #363a45;
-      flex-wrap: wrap;
+      margin-bottom: 8px;
     }
     .wl-group-title {
-      display: flex;
-      align-items: center;
-      gap: 6px;
       font-size: 13px;
-      font-weight: bold;
-      color: #ffd54f;
+      font-weight: 700;
+      color: #fff;
     }
     .wl-group-actions {
       display: flex;
-      align-items: center;
-      gap: 4px;
       flex-wrap: wrap;
+      gap: 4px;
     }
     .wl-items {
-      padding: 6px 8px;
       display: flex;
       flex-direction: column;
-      gap: 5px;
+      gap: 4px;
     }
     .wl-item-row {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       gap: 6px;
-      padding: 6px 8px;
-      background: #1e222d;
-      border: 1px solid #2e3340;
-      border-radius: 4px;
-      flex-wrap: wrap;
+      padding: 5px 8px;
+      background: #1a1f2e;
+      border-radius: 5px;
+      font-size: 12px;
     }
     .wl-item-left {
       display: flex;
       align-items: center;
       gap: 8px;
-      min-width: 180px;
-      flex: 1;
     }
     .wl-sym-badge {
-      background: #2a2e39;
-      color: #64b5f6;
-      border: 1px solid #3c4252;
-      padding: 2px 6px;
-      border-radius: 3px;
-      font-family: monospace;
-      font-size: 11px;
+      color: #90caf9;
+      font-weight: 700;
       cursor: pointer;
     }
     .wl-name-text {
-      font-size: 12.5px;
-      color: #fff;
+      color: #e0e3eb;
       cursor: pointer;
     }
-    .wl-name-text:hover { text-decoration: underline; color: #90caf9; }
     .wl-item-btns {
       display: flex;
-      align-items: center;
-      gap: 4px;
       flex-wrap: wrap;
-    }
-    .wl-mini-btn { padding: 2px 6px; font-size: 11px; }
-    .wl-empty-tip { font-size: 12px; color: #8c92a4; padding: 6px 4px; }
-
-    #text-modal-backdrop {
-      display: none;
-      position: fixed;
-      inset: 0;
-      background: rgba(0, 0, 0, 0.55);
-      z-index: 50;
+      gap: 4px;
       align-items: center;
-      justify-content: center;
-      padding: 16px;
     }
-    #text-modal-backdrop.open { display: flex; }
-    #text-modal {
-      width: 350px;
-      max-width: 100%;
-      background: #1e222d;
-      border: 1px solid #363a45;
-      border-radius: 6px;
-      padding: 12px;
-      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
+    .wl-empty-tip {
+      color: #9598a1;
+      font-size: 12px;
+      padding: 6px;
     }
-    #text-modal-title { font-size: 14px; color: #fff; }
     #note-textarea {
       width: 100%;
-      min-height: 88px;
+      min-height: 110px;
       background: #131722;
       color: #fff;
-      border: 1px solid #363a45;
-      border-radius: 4px;
-      padding: 8px;
+      border: 1px solid #363c4e;
+      border-radius: 6px;
+      padding: 8px 10px;
       font-size: 13px;
-      line-height: 1.45;
       resize: vertical;
-      white-space: pre-wrap;
     }
-    .modal-hint { font-size: 11px; color: #9598a1; }
-    .modal-btns { display: flex; justify-content: flex-end; gap: 8px; }
-
+    .modal-footer {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 10px;
+    }
     @media (max-width: 768px) {
-      header {
-        flex: 0 0 auto;
-        height: auto;
-        max-height: 84px;
-        flex-direction: column;
-        align-items: stretch;
-        padding: 4px 6px;
+      #toolbar {
+        padding: 5px 6px;
         gap: 4px;
-        overflow-x: auto;
-        overflow-y: hidden;
       }
-      .group {
-        gap: 4px;
-        overflow-x: auto;
-        scrollbar-width: none;
-        -webkit-overflow-scrolling: touch;
-      }
-      .group::-webkit-scrollbar { display: none; }
-      h1 { font-size: 13px; }
-      #status-badge { font-size: 11px; padding: 2px 6px; max-width: 135px; }
-      select, input, button, label.chk { font-size: 11px; padding: 3px 5px; }
-      .layer-btn { min-width: 24px; height: 22px; padding: 0 6px; font-size: 11px; }
-      select#symbol-select { max-width: 125px; }
-      select#layer-assign-select { max-width: 96px; }
-      select#line-width-select { width: 64px; }
-      input#custom-symbol { width: 78px; }
-      input#rect-ratios { width: 88px; font-size: 10px; }
-      input[type="color"] { width: 24px; height: 22px; }
-      #restore-labels-btn { font-size: 11px; padding: 3px 5px; }
-      .pane-resizer { flex: 0 0 8px; height: 8px; }
-      #ohlc-legend {
-        top: 4px;
-        left: 6px;
-        font-size: 10.5px;
-        line-height: 1.35;
-        padding: 3px 6px;
-        max-width: calc(100% - 68px);
-      }
-      #vol-legend, #sub-legend {
-        top: 3px;
-        left: 6px;
-        font-size: 10.5px;
-        padding: 2px 6px;
-        max-width: calc(100% - 68px);
-      }
-      #drawings-panel {
-        top: 6px;
-        right: 64px;
-        width: calc(100% - 74px);
-        max-width: 300px;
-        max-height: 75%;
+      #status-badge {
+        max-width: 100%;
+        margin-left: 0;
+        font-size: 11px;
       }
     }
   </style>
 </head>
 <body>
-  <header id="main-toolbar">
-    <div class="group">
-      <h1>📈 全球看盤</h1>
-      <select id="symbol-select">
-        <optgroup label="🇹🇼 台灣指數與熱門股">
-          <option value="^TWII">台灣加權指數 (^TWII)</option>
+  <div id="app-shell">
+    <div id="toolbar">
+      <select id="symbol-select" title="選擇標的">
+        <optgroup label="台股指數與權值">
+          <option value="^TWII">加權指數 (^TWII)</option>
+          <option value="2330.TW" selected>台積電 (2330.TW)</option>
+          <option value="2454.TW">聯發科 (2454.TW)</option>
+          <option value="2317.TW">鴻海 (2317.TW)</option>
           <option value="0050.TW">元大台灣50 (0050.TW)</option>
-          <option value="00878.TW">國泰永續高股息 (00878.TW)</option>
-          <option value="2330.TW">台積電 (2330.TW)</option>
         </optgroup>
-        <optgroup label="US 美國指數與熱門股">
-          <option value="^DJI">道瓊工業 (^DJI)</option>
-          <option value="^IXIC">那斯達克綜合 (^IXIC)</option>
+        <optgroup label="美股指數與科技">
+          <option value="^GSPC">標普500 (^GSPC)</option>
+          <option value="^IXIC">那斯達克 (^IXIC)</option>
           <option value="^SOX">費城半導體 (^SOX)</option>
-          <option value="^GSPC">標普 500 (^GSPC)</option>
-          <option value="^VIX">VIX 恐慌指數 (^VIX)</option>
-          <option value="NVDA">NVIDIA (NVDA)</option>
-          <option value="SPY">SPY ETF</option>
-          <option value="QQQ">QQQ ETF</option>
-        </optgroup>
-        <optgroup label="🌏 亞歐全球主要指數">
-          <option value="^N225">日本日經 225 (^N225)</option>
-          <option value="^KS11">韓國 KOSPI (^KS11)</option>
-          <option value="^HSI">香港恆生指數 (^HSI)</option>
-          <option value="000001.SS">中國上證指數 (000001.SS)</option>
-          <option value="^GDAXI">德國 DAX (^GDAXI)</option>
-          <option value="^FTSE">英國富時 100 (^FTSE)</option>
-          <option value="^FCHI">法國 CAC 40 (^FCHI)</option>
-        </optgroup>
-        <optgroup label="🥇 黃金、石油與外匯匯率">
-          <option value="GC=F">黃金期貨 (GC=F)</option>
-          <option value="BZ=F">布蘭特原油 (BZ=F)</option>
-          <option value="TWD=X">美元/台幣 (TWD=X)</option>
-          <option value="JPY=X">美元/日圓 (JPY=X)</option>
-          <option value="JPYTWD=X">日圓/台幣 相對匯率 (JPYTWD=X)</option>
+          <option value="NVDA">輝達 (NVDA)</option>
+          <option value="AAPL">蘋果 (AAPL)</option>
+          <option value="MSFT">微軟 (MSFT)</option>
         </optgroup>
       </select>
-      <input id="custom-symbol" type="text" placeholder="代號(如4958)" />
-      <button id="search-btn">查詢</button>
-      <button id="fav-btn" title="快速加入或移除目前標的">⭐ 自選</button>
-      <button id="manage-fav-btn" title="自訂自選分類族群、排序與命名">🗂️ 自選管理</button>
-      <select id="interval-select">
-        <option value="60m">1小時K</option>
-        <option value="1d" selected>日線K</option>
-        <option value="1wk">週線K</option>
-        <option value="1mo">月線K</option>
+
+      <select id="interval-select" title="週期">
+        <option value="1mo">月線</option>
+        <option value="1wk">週線</option>
+        <option value="1d" selected>日線</option>
+        <option value="60m">60分線</option>
       </select>
-      <div id="layer-btns-group" class="layer-btns" title="多圖層獨立製圖（可單選切換或同時疊加）">
-        <button type="button" class="layer-btn" data-layer="wave" title="波圖層（可與其他圖層疊加）">波</button>
-        <button type="button" class="layer-btn" data-layer="pattern" title="型圖層（可與其他圖層疊加）">型</button>
-        <button type="button" class="layer-btn" data-layer="structure" title="結圖層（可與其他圖層疊加）">結</button>
-        <button type="button" class="layer-btn" data-layer="rank" title="排圖層（可與其他圖層疊加）">排</button>
+
+      <input id="custom-symbol" type="text" placeholder="輸入代號如 2330 / AAPL" style="width:130px;" />
+      <button id="search-btn" type="button">查詢</button>
+      <button id="fav-btn" type="button">⭐ 自選</button>
+      <button id="manage-fav-btn" type="button">🗂️ 自選管理</button>
+
+      <span class="toolbar-sep"></span>
+
+      <div id="layer-btns-group" title="顯示/疊加圖層（可多選疊加；未選時顯示預設層）">
+        <button type="button" class="layer-btn" data-layer="wave" aria-pressed="false">波</button>
+        <button type="button" class="layer-btn" data-layer="pattern" aria-pressed="false">型</button>
+        <button type="button" class="layer-btn" data-layer="structure" aria-pressed="false">結</button>
+        <button type="button" class="layer-btn" data-layer="rank" aria-pressed="false">排</button>
       </div>
-      <select id="layer-assign-select" title="選擇新畫線圖歸屬圖層（已選取線圖時可即時改歸屬）">
-        <option value="base">歸屬: 預設</option>
-        <option value="wave">歸屬: 波</option>
-        <option value="pattern">歸屬: 型</option>
-        <option value="structure">歸屬: 結</option>
-        <option value="rank">歸屬: 排</option>
+
+      <select id="layer-assign-select" title="新增繪圖歸屬圖層；已選取線圖時可直接轉移">
+        <option value="base">歸屬:預設</option>
+        <option value="wave">歸屬:波</option>
+        <option value="pattern">歸屬:型</option>
+        <option value="structure">歸屬:結</option>
+        <option value="rank">歸屬:排</option>
       </select>
-      <span id="status-badge">⏳ 啟動中...</span>
-    </div>
-    <div class="group">
-      <label class="chk"><input type="checkbox" id="toggle-ma" checked /> 均線</label>
-      <label class="chk"><input type="checkbox" id="toggle-bb" checked /> 布林</label>
-      <label class="chk"><input type="checkbox" id="toggle-deduct" checked /> 扣抵▲</label>
-      <select id="color-select" title="選擇畫線顏色（已選取圖形時可即時變色）">
-        <option value="#26a69a">🟢 綠</option>
-        <option value="#ef5350">🔴 紅</option>
-        <option value="#ffeb3b">🟡 黃</option>
-        <option value="#2962ff">🔵 藍</option>
-        <option value="#ffffff">⚪ 白</option>
-        <option value="#e040fb">🟣 紫</option>
-        <option value="#ff9800">🟠 橘</option>
+
+      <span class="toolbar-sep"></span>
+
+      <select id="draw-tool-select" title="畫圖工具">
+        <option value="hline">水平切線</option>
+        <option value="vline">垂直切線</option>
+        <option value="trend">兩點切線</option>
+        <option value="ray">兩點雙向延長切線</option>
+        <option value="ellipse">橢圓形</option>
+        <option value="box">四方形(1/2價)</option>
+        <option value="rect">四方形(倍數)</option>
+        <option value="measure">起終點量測</option>
+        <option value="textBox">註記框</option>
       </select>
-      <input type="color" id="custom-color" value="#2962ff" title="自訂任意顏色（已選取圖形時可即時變色）" />
-      <select id="line-width-select" title="選擇線條/框線粗細（已選取圖形時可即時調整）">
-        <option value="1" selected>1px</option>
-        <option value="2">2px</option>
+
+      <input id="rect-ratios" type="text" value="0.333, 0.5, 0.6667" title="倍數比例" style="width:105px;" />
+
+      <select id="color-select" title="線條顏色">
+        <option value="#2962ff">藍</option>
+        <option value="#ef5350">紅</option>
+        <option value="#26a69a">綠</option>
+        <option value="#ffeb3b">黃</option>
+        <option value="#ff9800">橘</option>
+        <option value="#e040fb">紫</option>
+        <option value="#ffffff">白</option>
+      </select>
+      <input id="custom-color" type="color" value="#2962ff" title="自訂顏色" />
+
+      <select id="line-width-select" title="線條粗細">
+        <option value="1">1px</option>
+        <option value="2" selected>2px</option>
         <option value="3">3px</option>
         <option value="4">4px</option>
-        <option value="5">5px</option>
-        <option value="6">6px</option>
       </select>
-      <select id="draw-tool-select" title="選擇畫圖工具">
-        <option value="hline">➖ 水平切線</option>
-        <option value="vline">｜ 垂直切線</option>
-        <option value="trend">📈 兩點切線</option>
-        <option value="ray">↗️ 兩點雙向延長切線</option>
-        <option value="ellipse">⭕ 橢圓形</option>
-        <option value="rect">⬜ 四方形(倍數)</option>
-        <option value="box">⬜ 四方形(1/2價)</option>
-        <option value="measure">📏 起終點百分比/差值</option>
-        <option value="textBox">💬 文字數字註記框</option>
-      </select>
-      <button id="draw-btn" title="鎖定連續畫圖（再點一次或按 Esc 取消）">➕ 畫圖</button>
-      <input id="rect-ratios" type="text" value="0.333, 0.5, 0.6667" title="四方形倍數(由起點算，逗號分隔，按Enter即時更新)" placeholder="0.333,0.5,0.6667" />
-      <button id="delete-selected-btn" class="danger" disabled title="刪除目前選取的線條/圖形 (Delete鍵)">❌ 刪選取</button>
-      <button id="manage-list-btn" title="開啟繪圖清單">📋 清單</button>
-      <button id="restore-labels-btn" title="回復所有被移動或刪除的主圖價格標籤">🏷️ 回復標籤</button>
-      <button id="clear-lines-btn" class="danger" title="清除全部雲端繪圖">🗑️ 全清</button>
+
+      <button id="draw-btn" type="button">✏️ 畫圖</button>
+      <button id="delete-selected-btn" type="button" disabled>🗑️ 刪選取</button>
+      <button id="manage-list-btn" type="button">📋 清單</button>
+      <button id="clear-lines-btn" type="button">🧹 清空</button>
+      <button id="restore-labels-btn" type="button" title="恢復主圖價格標籤與數值">🏷️ 復原標籤</button>
+
+      <span class="toolbar-sep"></span>
+
+      <label class="chk-label"><input id="toggle-ma" type="checkbox" checked />MA</label>
+      <label class="chk-label"><input id="toggle-bb" type="checkbox" />BB</label>
+      <label class="chk-label"><input id="toggle-deduct" type="checkbox" checked />扣抵</label>
+
+      <div id="status-badge">初始化中...</div>
     </div>
-  </header>
-  <div id="charts-wrapper">
-    <div id="chart-container">
-      <div id="ohlc-legend">載入中...</div>
-      <canvas id="draw-canvas"></canvas>
-      <div id="drawings-panel">
-        <div class="panel-header">
-          <span>📋 雲端繪圖管理（點選高亮 / 單筆刪除）</span>
-          <button id="close-panel-btn" style="padding:2px 6px;">✕</button>
-        </div>
-        <div class="panel-actions">
-          <button id="del-checked-btn" class="danger" style="font-size:12px;">刪除已勾選</button>
-          <span style="font-size:11px; color:#9598a1; align-self:center;">拖曳移動；雙擊註記框可編輯</span>
-        </div>
-        <div id="drawings-list"></div>
+
+    <div id="charts-wrapper">
+      <div id="chart-container">
+        <div id="ohlc-legend" class="pane-legend"></div>
+        <canvas id="draw-canvas"></canvas>
+      </div>
+      <div id="resizer-main-vol" class="pane-resizer" title="拖曳調整主圖與成交量高度"></div>
+      <div id="volume-container">
+        <div id="vol-legend" class="pane-legend"></div>
+      </div>
+      <div id="resizer-vol-sub" class="pane-resizer" title="拖曳調整成交量與副圖高度"></div>
+      <div id="sub-indicator-container">
+        <div id="sub-legend" class="pane-legend"></div>
       </div>
     </div>
-    <div id="resizer-main-vol" class="pane-resizer" title="上下拖曳調整主圖與成交量圖高度"></div>
-    <div id="volume-container"><div id="vol-legend">成交量</div></div>
-    <div id="resizer-vol-sub" class="pane-resizer" title="上下拖曳調整成交量圖與技術指標附圖高度"></div>
-    <div id="sub-indicator-container"><div id="sub-legend">附圖指標</div></div>
   </div>
 
-  <!-- 自選名單分類、排序、命名管理視窗（含穩定上下滾輪） -->
-  <div id="watchlist-modal-backdrop">
-    <div id="watchlist-modal">
-      <div class="wl-header">
-        <span>🗂️ 自選名單管理（自訂分類族群、排序、命名）</span>
-        <button id="close-wl-btn" style="padding:2px 8px;">✕</button>
+  <!-- 繪圖清單側邊面板 -->
+  <aside id="drawings-panel">
+    <div class="panel-header">
+      <span>📋 雲端繪圖與標籤清單</span>
+      <button id="close-panel-btn" type="button">✕</button>
+    </div>
+    <div id="drawings-list"></div>
+    <div class="panel-footer">
+      <button id="del-checked-btn" type="button" class="item-del-btn">刪除勾選</button>
+    </div>
+  </aside>
+
+  <!-- 自選清單管理 Modal -->
+  <div id="watchlist-modal-backdrop" class="modal-backdrop">
+    <div id="watchlist-modal" class="modal-card">
+      <div class="modal-head">
+        <span>🗂️ 自選族群與內建群組管理</span>
+        <button id="close-wl-btn" type="button">✕</button>
       </div>
-      <div class="wl-toolbar">
-        <input id="wl-new-group-input" type="text" placeholder="新族群名稱（如：AI概念股）" style="width:170px;" />
-        <button id="wl-add-group-btn" class="primary">➕ 新增族群</button>
-        <span style="color:#5d606b;">|</span>
-        <input id="wl-add-sym-input" type="text" placeholder="代號（如：4958）" style="width:110px;" />
+      <div class="wl-row">
+        <input id="wl-new-group-input" type="text" placeholder="新族群名稱，如：AI 供應鏈" style="flex:1; min-width:160px;" />
+        <button id="wl-add-group-btn" type="button">＋新增族群</button>
+      </div>
+      <div class="wl-row">
+        <input id="wl-add-sym-input" type="text" placeholder="代號（如 2330 / 6488 / NVDA）" style="width:165px;" />
         <button id="wl-lookup-name-btn" type="button">🔍 查名稱</button>
-        <input id="wl-add-name-input" type="text" placeholder="查詢後可自行修改名稱" style="width:155px;" />
-        <select id="wl-target-group-select" style="max-width:130px;"></select>
-        <button id="wl-add-item-btn">加入自選</button>
-        <div id="wl-lookup-hint" class="wl-lookup-hint" style="width:100%;"></div>
+        <input id="wl-add-name-input" type="text" placeholder="顯示名稱" style="width:155px;" />
+        <select id="wl-target-group-select"></select>
+        <button id="wl-add-item-btn" type="button">加入自選</button>
       </div>
-      <div id="watchlist-groups-container" class="wl-body"></div>
+      <div id="wl-lookup-hint" style="font-size:12px; color:#90caf9; margin-bottom:10px;"></div>
+      <div id="watchlist-groups-container"></div>
     </div>
   </div>
 
-  <div id="text-modal-backdrop">
-    <div id="text-modal">
-      <h3 id="text-modal-title">💬 輸入文字 / 數字註記</h3>
-      <textarea id="note-textarea" placeholder="可輸入任意文字、數字、價格、符號或換行內容..."></textarea>
-      <div class="modal-hint">Ctrl/Cmd + Enter 快速儲存；留空儲存可刪除註記框</div>
-      <div class="modal-btns">
-        <button id="note-cancel-btn">取消</button>
-        <button id="note-confirm-btn" class="primary">確定加入</button>
+  <!-- 文字 / 數字註記 Modal -->
+  <div id="text-modal-backdrop" class="modal-backdrop">
+    <div class="modal-card narrow">
+      <div class="modal-head">
+        <span id="text-modal-title">💬 新增文字 / 數字註記</span>
+      </div>
+      <textarea id="note-textarea" placeholder="輸入註記內容（Ctrl+Enter 確定，Esc 取消）"></textarea>
+      <div class="modal-footer">
+        <button id="note-cancel-btn" type="button">取消</button>
+        <button id="note-confirm-btn" type="button" class="active">確定加入</button>
       </div>
     </div>
   </div>
 
-  <script>
-    (() => {
-      const toolbar = document.getElementById('main-toolbar');
-      if (!toolbar) return;
-
-      const isDesktopView = () => window.matchMedia('(min-width: 769px)').matches;
-      const isInteractiveControl = el =>
-        Boolean(el && el.closest('button, input, select, textarea, label'));
-
-      let isPanning = false;
-      let startX = 0;
-      let startScrollLeft = 0;
-      let movedDuringDrag = false;
-
-      toolbar.addEventListener('mousedown', e => {
-        if (!isDesktopView() || e.button !== 0 || isInteractiveControl(e.target)) return;
-        isPanning = true;
-        movedDuringDrag = false;
-        startX = e.clientX;
-        startScrollLeft = toolbar.scrollLeft;
-        toolbar.classList.add('dragging-pan');
-      });
-
-      window.addEventListener('mousemove', e => {
-        if (!isPanning) return;
-        const dx = e.clientX - startX;
-        if (Math.abs(dx) > 3) movedDuringDrag = true;
-        toolbar.scrollLeft = startScrollLeft - dx;
-      });
-
-      window.addEventListener('mouseup', () => {
-        if (!isPanning) return;
-        isPanning = false;
-        toolbar.classList.remove('dragging-pan');
-        if (movedDuringDrag) {
-          const preventOnce = ev => {
-            ev.preventDefault();
-            ev.stopPropagation();
-          };
-          toolbar.addEventListener('click', preventOnce, { capture: true, once: true });
-          setTimeout(() => toolbar.removeEventListener('click', preventOnce, { capture: true }), 50);
-        }
-      });
-
-      toolbar.addEventListener('wheel', e => {
-        if (!isDesktopView() || toolbar.scrollWidth <= toolbar.clientWidth) return;
-        if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
-          toolbar.scrollLeft += e.deltaY;
-          e.preventDefault();
-        }
-      }, { passive: false });
-    })();
-  </script>
-  <script src="./data.js?v=61"></script>
-  <script src="./app.js?v=61"></script>
+  <script src="market-api.js"></script>
+  <script src="app.js"></script>
 </body>
 </html>
