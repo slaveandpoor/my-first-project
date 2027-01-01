@@ -1125,6 +1125,7 @@ function initApp() {
   let isPaneResizing = false;
   let customPaneHeights = null;
   let activeSnapLabel = '';
+  let activeCursorPrice = null;
   let mobileVerticalPanState = null;
   let desktopVerticalPanState = null;
   let mainScaleMargins = { top: 0.14, bottom: 0.08 };
@@ -1841,6 +1842,7 @@ function initApp() {
       applyDefaultVisibleRange(lastCandles);
       keyboardBarIndex = lastCandles.length - 1;
       activeSnapLabel = '';
+      activeCursorPrice = null;
       updateLegends(lastCandles.at(-1));
       updateSubLegend(lastCandles.at(-1).time);
     }
@@ -2432,6 +2434,7 @@ function initApp() {
     }
     syncingCross = false;
     activeSnapLabel = '收';
+    activeCursorPrice = Number(Number(bar.close).toFixed(2));
     updateLegends(bar); updateSubLegend(bar.time);
     scheduleRenderDrawings();
     if (isDrawMode && pendingPoint) {
@@ -3886,7 +3889,11 @@ function initApp() {
     const info = indicators?.byTime.get(bar.time);
     const clr = getCandleColor(bar);
     const m = calcCandleMetrics(bar);
-    const snapHtml = activeSnapLabel ? `  <strong style="color:#ffeb3b">🧲吸附:${activeSnapLabel}</strong>` : '';
+    const snapHtml = activeCursorPrice != null
+      ? (activeSnapLabel
+          ? `  <strong style="color:#ffeb3b">游標:${activeCursorPrice} 🧲吸附:${activeSnapLabel}</strong>`
+          : `  <span style="color:#90caf9">游標:${activeCursorPrice}</span>`)
+      : '';
     const maHtml = toggleMa.checked && info
       ? '<br>' + MA_CONFIG.map(c => info.ma[c.period] != null ? `<span style="color:${c.color}">${c.label}:${info.ma[c.period]}</span>` : '').filter(Boolean).join(' ')
       : '';
@@ -4002,6 +4009,7 @@ function initApp() {
       lastCandles = res.data;
       keyboardBarIndex = res.data.length - 1;
       activeSnapLabel = '';
+      activeCursorPrice = null;
       candleSeries.setData(toCandleSeriesData(res.data));
       volumeSeries.setData(res.data.map(c => ({ time: c.time, value: c.volume, color: getVolColor(c) })));
       deductSeries.setData(res.data.map(c => ({ time: c.time, value: 0 })));
@@ -4022,22 +4030,42 @@ function initApp() {
     syncingCross = true;
     const t = param.time;
     const bar = t ? lastCandles.find(c => c.time === t) : null;
+    if (!t || !param.point) {
+      dstCharts.forEach(c => c.clearCrosshairPosition());
+      if (srcChart === chart) {
+        hoveredTarget = null;
+        activeSnapLabel = '';
+        activeCursorPrice = null;
+        syncPriceLinesStyle();
+        renderDrawings();
+        if (lastCandles.length) {
+          const fallbackBar = lastCandles[keyboardBarIndex >= 0 ? keyboardBarIndex : lastCandles.length - 1];
+          if (fallbackBar) updateLegends(fallbackBar);
+        }
+      }
+      syncingCross = false;
+      return;
+    }
+
+    let snapped = null;
     if (bar) {
       const idx = lastCandles.indexOf(bar);
       if (idx !== -1) keyboardBarIndex = idx;
       if (srcChart === chart && param.point) {
-        const snapped = resolveSnappedPoint(param.point, t);
+        snapped = resolveSnappedPoint(param.point, t);
         activeSnapLabel = snapped?.snapLabel || '';
+        activeCursorPrice = snapped?.price ?? null;
+        if (snapped?.snapLabel && snapped.time != null) {
+          chart.setCrosshairPosition(snapped.price, snapped.time, candleSeries);
+        }
       } else {
         activeSnapLabel = '';
+        activeCursorPrice = null;
       }
-      updateLegends(bar); updateSubLegend(bar.time);
+      updateLegends(bar);
+      updateSubLegend(bar.time);
     }
-    if (!t || !param.point) {
-      dstCharts.forEach(c => c.clearCrosshairPosition());
-      if (srcChart === chart) { hoveredTarget = null; activeSnapLabel = ''; syncPriceLinesStyle(); renderDrawings(); }
-      syncingCross = false; return;
-    }
+
     dstCharts.forEach(c => {
       if (c === volChart && bar) c.setCrosshairPosition(bar.volume, t, volumeSeries);
       else if (c === subChart && subIndicatorContainer.style.display !== 'none') {
@@ -4046,8 +4074,8 @@ function initApp() {
         c.setCrosshairPosition(subInfo ? subInfo.anchor : 0, t, anchorSeries);
       } else if (c === chart && bar) c.setCrosshairPosition(bar.close, t, candleSeries);
     });
+
     if (srcChart === chart) {
-      const snapped = resolveSnappedPoint(param.point, t);
       if (isDrawMode && pendingPoint && snapped) {
         hoverPoint = snapped;
         renderDrawings();
