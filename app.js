@@ -3892,10 +3892,15 @@ function initApp() {
     const cursorHtml = activeCursorPrice != null
       ? ` <span style="color:${activeSnapLabel ? '#ffeb3b' : '#90caf9'}">游標:${activeCursorPrice}</span>`
       : '';
-    const mark = key => activeSnapLabel === key
-      ? `<strong style="color:#ffeb3b">(標註)</strong>`
-      : '';
-    const ohlcHtml = `<span style="color:${clr}">開:${bar.open}${mark('開')} 高:${bar.high}${mark('高')} 低:${bar.low}${mark('低')} 收:${bar.close}${mark('收')}</span>`;
+    const renderOhlcItem = (key, label, val) => activeSnapLabel === key
+      ? `<strong style="color:#ffeb3b">${label}:${val}(吸附)</strong>`
+      : `<span style="color:${clr}">${label}:${val}</span>`;
+    const ohlcHtml = [
+      renderOhlcItem('開', '開', bar.open),
+      renderOhlcItem('高', '高', bar.high),
+      renderOhlcItem('低', '低', bar.low),
+      renderOhlcItem('收', '收', bar.close)
+    ].join(' ');
 
     const maHtml = toggleMa.checked && info
       ? '<br>' + MA_CONFIG.map(c => info.ma[c.period] != null ? `<span style="color:${c.color}">${c.label}:${info.ma[c.period]}</span>` : '').filter(Boolean).join(' ')
