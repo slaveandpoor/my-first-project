@@ -34,6 +34,7 @@
     #status-badge { font-size: 12px; padding: 3px 8px; border-radius: 4px; background: #2a2e39; color: #4caf50; max-width: 210px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     select, input, button { background: #2a2e39; color: #d1d4dc; border: 1px solid #363a45; padding: 3px 6px; border-radius: 4px; font-size: 12px; white-space: nowrap; }
     select#symbol-select { max-width: 175px; }
+    select#layer-assign-select { max-width: 112px; }
     select#line-width-select { width: 72px; }
     input#custom-symbol { width: 105px; }
     input#rect-ratios { width: 110px; font-size: 11px; }
@@ -372,6 +373,7 @@
       select, input, button, label.chk { font-size: 11px; padding: 3px 5px; }
       .layer-btn { min-width: 24px; height: 22px; padding: 0 6px; font-size: 11px; }
       select#symbol-select { max-width: 125px; }
+      select#layer-assign-select { max-width: 96px; }
       select#line-width-select { width: 64px; }
       input#custom-symbol { width: 78px; }
       input#rect-ratios { width: 88px; font-size: 10px; }
@@ -457,6 +459,13 @@
         <button type="button" class="layer-btn" data-layer="structure" title="結圖層（可與其他圖層疊加）">結</button>
         <button type="button" class="layer-btn" data-layer="rank" title="排圖層（可與其他圖層疊加）">排</button>
       </div>
+      <select id="layer-assign-select" title="選擇新畫線圖歸屬圖層（已選取線圖時可即時改歸屬）">
+        <option value="base">歸屬: 預設</option>
+        <option value="wave">歸屬: 波</option>
+        <option value="pattern">歸屬: 型</option>
+        <option value="structure">歸屬: 結</option>
+        <option value="rank">歸屬: 排</option>
+      </select>
       <span id="status-badge">⏳ 啟動中...</span>
     </div>
     <div class="group">
@@ -492,7 +501,7 @@
         <option value="measure">📏 起終點百分比/差值</option>
         <option value="textBox">💬 文字數字註記框</option>
       </select>
-      <button id="draw-btn">➕ 畫圖</button>
+      <button id="draw-btn" title="鎖定連續畫圖（再點一次或按 Esc 取消）">➕ 畫圖</button>
       <input id="rect-ratios" type="text" value="0.333, 0.5, 0.6667" title="四方形倍數(由起點算，逗號分隔，按Enter即時更新)" placeholder="0.333,0.5,0.6667" />
       <button id="delete-selected-btn" class="danger" disabled title="刪除目前選取的線條/圖形 (Delete鍵)">❌ 刪選取</button>
       <button id="manage-list-btn" title="開啟繪圖清單">📋 清單</button>
@@ -522,7 +531,7 @@
     <div id="sub-indicator-container"><div id="sub-legend">附圖指標</div></div>
   </div>
 
-  <!-- 自選名單分類、排序、命名管理視窗 -->
+  <!-- 自選名單分類、排序、命名管理視窗（含穩定上下滾輪） -->
   <div id="watchlist-modal-backdrop">
     <div id="watchlist-modal">
       <div class="wl-header">
