@@ -2215,24 +2215,24 @@ function initApp() {
     } else if (isWeek) {
       const closes = candles.map(c => c.close);
       const ma6 = calcSMA(closes, 6), ma18 = calcSMA(closes, 18);
-      const b6Data = [], b18Data = [], zeroData = [];
+      const b18Data = [], zeroData = [];
       for (let i = 0; i < candles.length; i++) {
         const t = candles[i].time;
-        const v6_18 = (ma6[i] !== null && ma18[i] !== null && ma18[i] !== 0)
-          ? r2(((ma6[i] - ma18[i]) / ma18[i]) * 100)
+        const v18_6 = (ma18[i] !== null && ma6[i] !== null && ma6[i] !== 0)
+          ? r2(((ma18[i] - ma6[i]) / ma6[i]) * 100)
           : null;
-        if (v6_18 !== null) b6Data.push({ time: t, value: v6_18 });
+        if (v18_6 !== null) b18Data.push({ time: t, value: v18_6 });
         zeroData.push({ time: t, value: 0 });
         subDataMap.set(t, {
           mode: 'bias',
-          bias6: v6_18,
-          ma6: ma6[i] !== null ? r2(ma6[i]) : null,
+          bias18: v18_6,
           ma18: ma18[i] !== null ? r2(ma18[i]) : null,
-          anchor: v6_18 ?? 0
+          ma6: ma6[i] !== null ? r2(ma6[i]) : null,
+          anchor: v18_6 ?? 0
         });
       }
-      bias6Series.setData(b6Data);
       bias18Series.setData(b18Data);
+      bias6Series.setData([]);
       zeroRefSeries.setData(zeroData);
     } else if (isMacdPeriod) {
       const closes = candles.map(c => c.close);
@@ -2260,8 +2260,8 @@ function initApp() {
     if (info.mode === 'kd') {
       subLegend.innerHTML = `<strong style="color:#fff">KD(9,3,3)</strong>  <span style="color:#ffeb3b">K:${info.k}</span>  <span style="color:#00e5ff">D:${info.d}</span>`;
     } else if (info.mode === 'bias') {
-      const biasColor = (info.bias6 ?? 0) >= 0 ? '#69f0ae' : '#ef5350';
-      subLegend.innerHTML = `<strong style="color:#fff">6-18乖離(短6,長18)</strong>  <span style="color:${biasColor}">乖離:${info.bias6 !== null ? info.bias6 + '%' : '--'}</span>  <span style="color:#ffeb3b">MA6:${info.ma6 ?? '--'}</span>  <span style="color:#00e5ff">MA18:${info.ma18 ?? '--'}</span>`;
+      const biasColor = (info.bias18 ?? 0) >= 0 ? '#69f0ae' : '#ef5350';
+      subLegend.innerHTML = `<strong style="color:#fff">18-6乖離(短18,長6)</strong>  <span style="color:${biasColor}">乖離:${info.bias18 !== null ? info.bias18 + '%' : '--'}</span>  <span style="color:#00e5ff">MA18:${info.ma18 ?? '--'}</span>  <span style="color:#ffeb3b">MA6:${info.ma6 ?? '--'}</span>`;
     } else if (info.mode === 'macd') {
       const oscColor = (info.osc ?? 0) >= 0 ? '#26a69a' : '#ef5350';
       subLegend.innerHTML = `<strong style="color:#fff">MACD(12,26,9)</strong>  <span style="color:#ffffff">DIF:${info.dif ?? '--'}</span>  <span style="color:#ffeb3b">MACD:${info.dea ?? '--'}</span>  <span style="color:${oscColor}">OSC:${info.osc ?? '--'}</span>`;
@@ -2290,7 +2290,7 @@ function initApp() {
     volChart.setCrosshairPosition(bar.volume, bar.time, volumeSeries);
     if (subIndicatorContainer.style.display !== 'none') {
       const subInfo = subDataMap.get(bar.time);
-      const anchorSeries = currentInterval === '1mo' ? kdKSeries : (currentInterval === '1wk' ? bias6Series : macdDifSeries);
+      const anchorSeries = currentInterval === '1mo' ? kdKSeries : (currentInterval === '1wk' ? bias18Series : macdDifSeries);
       subChart.setCrosshairPosition(subInfo ? subInfo.anchor : 0, bar.time, anchorSeries);
     }
     syncingCross = false;
