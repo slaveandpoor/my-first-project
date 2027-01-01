@@ -3893,7 +3893,7 @@ function initApp() {
       ? ` <span style="color:${activeSnapLabel ? '#ffeb3b' : '#90caf9'}">游標:${activeCursorPrice}</span>`
       : '';
     const renderOhlcItem = (key, label, val) => activeSnapLabel === key
-      ? `<strong style="color:#ffeb3b">${label}:${val}(★)</strong>`
+      ? `<strong style="color:#ffeb3b">${label}:${val}(吸附)</strong>`
       : `<span style="color:${clr}">${label}:${val}</span>`;
     const ohlcHtml = [
       renderOhlcItem('開', '開', bar.open),
@@ -3908,9 +3908,9 @@ function initApp() {
     const bbHtml = toggleBb.checked && info?.bb
       ? ` <span style="color:#2962ff">BB上:${info.bb.up}</span> <span style="color:#ef5350">中:${info.bb.mid}</span> <span style="color:#2962ff">下:${info.bb.low}</span>`
       : '';
-    const metricsHtml = `  <span style="color:#cfd8dc">實體:${m.bodyPct}  影線比:${m.shadowRatio}  高低差:${m.rangePct}  上下影:${m.upperLowerShadowRatio}</span>`;
+    const metricsHtml = `  <span style="color:#cfd8dc">實體:${m.bodyPct}  影線比:${m.shadowRatio}  振幅:${m.rangePct}  上下影:${m.upperLowerShadowRatio}</span>`;
     ohlcLegend.innerHTML = `<strong style="color:#fff">${currentName}</strong> (${currentSymbol}) <span style="color:#9598a1">${fmtTime(bar.time)}</span>${cursorHtml} ${ohlcHtml}${metricsHtml}${maHtml}${bbHtml}`;
-    
+
     const volClr = getVolColor(bar);
     const volMaHtml = info
       ? '  ' + VOL_MA_CONFIG.map(c => info.volMa[c.period] != null ? `<span style="color:${c.color}">${c.label}:${info.volMa[c.period]}</span>` : '').filter(Boolean).join(' ')
@@ -3997,6 +3997,16 @@ function initApp() {
     undoStack = [];
     markerLabelsState = getDefaultMarkerLabels();
     lastRenderedMarkerRects = { high: null, low: null, current: null };
+
+    // 重設 Y 軸自動縮放與垂直平移，避免高低價差過大時 K 線跑掉
+    mobileVerticalPanState = null;
+    desktopVerticalPanState = null;
+    mainScaleMargins = { top: 0.14, bottom: 0.08 };
+    chart.priceScale('right').applyOptions({ autoScale: true, scaleMargins: { ...mainScaleMargins } });
+    volChart.priceScale('right').applyOptions({ autoScale: true });
+    if (subIndicatorContainer.style.display !== 'none') {
+      subChart.priceScale('right').applyOptions({ autoScale: true });
+    }
 
     try {
       const res = await window.MarketAPI.fetchCandles(clean, currentInterval, false);
