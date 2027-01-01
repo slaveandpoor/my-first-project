@@ -3889,20 +3889,22 @@ function initApp() {
     const info = indicators?.byTime.get(bar.time);
     const clr = getCandleColor(bar);
     const m = calcCandleMetrics(bar);
-    const snapHtml = activeCursorPrice != null
-      ? (activeSnapLabel
-          ? `  <strong style="color:#ffeb3b">游標:${activeCursorPrice} 🧲吸附:${activeSnapLabel}</strong>`
-          : `  <span style="color:#90caf9">游標:${activeCursorPrice}</span>`)
+    const cursorHtml = activeCursorPrice != null
+      ? ` <span style="color:${activeSnapLabel ? '#ffeb3b' : '#90caf9'}">游標:${activeCursorPrice}</span>`
       : '';
+    const mark = key => activeSnapLabel === key
+      ? `<strong style="color:#ffeb3b">(★)</strong>`
+      : '';
+    const ohlcHtml = `<span style="color:${clr}">開:${bar.open}${mark('開')} 高:${bar.high}${mark('高')} 低:${bar.low}${mark('低')} 收:${bar.close}${mark('收')}</span>`;
+
     const maHtml = toggleMa.checked && info
       ? '<br>' + MA_CONFIG.map(c => info.ma[c.period] != null ? `<span style="color:${c.color}">${c.label}:${info.ma[c.period]}</span>` : '').filter(Boolean).join(' ')
       : '';
     const bbHtml = toggleBb.checked && info?.bb
       ? ` <span style="color:#2962ff">BB上:${info.bb.up}</span> <span style="color:#ef5350">中:${info.bb.mid}</span> <span style="color:#2962ff">下:${info.bb.low}</span>`
       : '';
-    const metricsHtml = `<br><span style="color:#cfd8dc">實體:${m.bodyPct}  影線比:${m.shadowRatio}  振幅:${m.rangePct}  上下影:${m.upperLowerShadowRatio}</span>`;
-    ohlcLegend.innerHTML = `<strong style="color:#fff">${currentName}</strong> (${currentSymbol}) <span style="color:#9598a1">${fmtTime(bar.time)}</span>${snapHtml} ` +
-      `<span style="color:${clr}">開:${bar.open} 高:${bar.high} 低:${bar.low} 收:${bar.close}</span>${maHtml}${bbHtml}${metricsHtml}`;
+    const metricsHtml = `<br><span style="color:#cfd8dc">實體:${m.bodyPct}  影線比:${m.shadowRatio}  高低差比:${m.rangePct}  上下影:${m.upperLowerShadowRatio}</span>`;
+    ohlcLegend.innerHTML = `<strong style="color:#fff">${currentName}</strong> (${currentSymbol}) <span style="color:#9598a1">${fmtTime(bar.time)}</span>${cursorHtml} ${ohlcHtml}${maHtml}${bbHtml}${metricsHtml}`;
 
     const volClr = getVolColor(bar);
     const volMaHtml = info
