@@ -4253,7 +4253,26 @@ function initApp() {
     drawBtn.classList.add('active'); drawBtn.textContent = '⏹️ 取消畫圖';
     updateStatusText();
   };
+  function enterDrawModeFromToolChange() {
+    pendingPoint = null;
+    hoverPoint = null;
+    if (!isDrawMode) {
+      syncDraftToCurrentView();
+      syncLayerButtonsUI();
+    }
+    isDrawMode = true;
+    drawBtn.classList.add('active');
+    drawBtn.textContent = '⏹️ 取消畫圖';
+    renderDrawings();
+    updateStatusText();
+  }
 
+  drawToolSelect.addEventListener('change', () => {
+    enterDrawModeFromToolChange();
+    const toolName = drawToolSelect.options[drawToolSelect.selectedIndex]?.text || drawToolSelect.value;
+    statusBadge.style.color = '#ffeb3b';
+    statusBadge.textContent = `✏️ 已切換為 ${toolName}，請點第 1 點開始畫線 (取消畫圖/ESC停止)`;
+  });
   toggleMa.onchange = () => { if (lastCandles.length) applyIndicators(lastCandles); };
   toggleBb.onchange = () => { if (lastCandles.length) applyIndicators(lastCandles); };
   toggleDeduct.onchange = () => { renderDrawings(); };
