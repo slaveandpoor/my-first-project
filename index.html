@@ -48,7 +48,7 @@
     label.chk { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; background: #2a2e39; border: 1px solid #363a45; padding: 3px 6px; border-radius: 4px; cursor: pointer; user-select: none; white-space: nowrap; }
     label.chk input { width: auto; margin: 0; }
 
-    /* 多圖層按鈕群組（波 / 型 / 結 / 排） */
+    /* 多圖層按鈕群組（預設 / 波 / 型 / 結 / 排） */
     .layer-btns {
       display: inline-flex;
       align-items: center;
@@ -80,6 +80,11 @@
     .layer-btn.active, .assign-layer-btn.active {
       color: #fff;
       box-shadow: 0 0 6px rgba(255, 255, 255, 0.25);
+    }
+    .layer-btn[data-layer="base"].active, .assign-layer-btn[data-layer="base"].active {
+      background: #455a64;
+      border-color: #90a4ae;
+      color: #fff;
     }
     .layer-btn[data-layer="wave"].active, .assign-layer-btn[data-layer="wave"].active {
       background: #2962ff;
@@ -389,7 +394,7 @@
         <option value="1wk">週線K</option>
         <option value="1mo">月線K</option>
       </select>
-      <div id="layer-btns-group" class="layer-btns" title="畫面顯示篩選：全不選顯示預設畫面；可單選或同時疊加波/型/結/排">
+      <div id="layer-btns-group" class="layer-btns" title="畫面顯示篩選：全不選顯示全部（預設畫面）；可單選或同時疊加波/型/結/排">
         <button type="button" class="layer-btn" data-layer="wave" title="波畫面（可與其他畫面疊加）">波</button>
         <button type="button" class="layer-btn" data-layer="pattern" title="型畫面（可與其他畫面疊加）">型</button>
         <button type="button" class="layer-btn" data-layer="structure" title="結畫面（可與其他畫面疊加）">結</button>
@@ -432,6 +437,7 @@
       </select>
       <div id="assign-layers-group" class="layer-btns" title="選擇此畫製線圖要歸屬在哪些畫面（可多選或全不選；僅限同一個時段）">
         <span class="layer-tag-label">歸屬:</span>
+        <button type="button" class="assign-layer-btn" data-layer="base" title="歸屬至預設畫面">預設</button>
         <button type="button" class="assign-layer-btn" data-layer="wave" title="歸屬至波畫面">波</button>
         <button type="button" class="assign-layer-btn" data-layer="pattern" title="歸屬至型畫面">型</button>
         <button type="button" class="assign-layer-btn" data-layer="structure" title="歸屬至結畫面">結</button>
@@ -456,7 +462,7 @@
         </div>
         <div class="panel-actions">
           <button id="del-checked-btn" class="danger" style="font-size:12px;">刪除已勾選</button>
-          <span style="font-size:11px; color:#9598a1; align-self:center;">拖曳移動；可點波/型/結/排切換歸屬</span>
+          <span style="font-size:11px; color:#9598a1; align-self:center;">拖曳移動；可點預設/波/型/結/排切換歸屬</span>
         </div>
         <div id="drawings-list"></div>
       </div>
@@ -554,7 +560,7 @@
       }, { passive: false });
     })();
   </script>
-  <script src="./data.js?v=62"></script>
-  <script src="./app.js?v=62"></script>
+  <script src="./data.js?v=63"></script>
+  <script src="./app.js?v=63"></script>
 </body>
 </html>
